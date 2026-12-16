@@ -812,7 +812,9 @@ def make_plan(path):
             add("error:" + fn.__name__, "warn", "This check failed: %s: %r" % (fn.__name__, e))
         if time.time() - t > 120:
             NOTES.append("slow step: %s took %d s" % (fn.__name__, time.time() - t))
-        if len(ITEMS) == n and fn.__name__ != "keep_list":
+        # Without Full Disk Access these three return unread: the note above says so, «nothing found» would be false.
+        unread = not FDA and fn in (trash, downloads, safari)
+        if len(ITEMS) == n and fn.__name__ != "keep_list" and not unread:
             empty.append(fn.__name__.replace("_", " "))
     if empty:  # so a group missing from the plan reads as checked and empty, not as skipped
         NOTES.append("Checked, nothing found: " + ", ".join(empty) + ".")

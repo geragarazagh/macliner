@@ -24,10 +24,10 @@ Rules for the whole run:
   does not name, never use another cleaner app.
 - Deleting is for real (no Trash). Lines that need a choice are done only after
   the person says yes to that line.
-- Never type or ask for a password and never run `sudo` yourself (the script
-  itself only probes `sudo -n true`, which never asks and changes nothing). Lines that
-  need an administrator are printed by the script as commands; show them to the
-  person to paste into Terminal.
+- Never type or ask for a password and never run `sudo` yourself. The script
+  never asks for one: where `sudo` already works without a password it runs the
+  administrator's lines of the plan itself (`sudo -n`), otherwise it prints
+  them as commands; show those to the person to paste into Terminal.
 - Never change a setting unless the person asks for that setting. Never install
   macOS updates and never restart the Mac.
 - Never install a tool without the person's yes.
@@ -50,7 +50,8 @@ Python), not another one.
    window opens; they click Install), and stop until they say it is done.
    Do not run `/usr/bin/python3` before this check: on a Mac without the
    command line tools it opens that installer window by itself.
-2. Make the plan (read-only, 30 seconds to 3 minutes; it changes nothing):
+2. Make the plan (it changes nothing; 30 seconds to 3 minutes, longer on a
+   big disk):
 
    ```
    /usr/bin/python3 SCRIPT plan
@@ -59,9 +60,11 @@ Python), not another one.
    Read all of it. Every line ends with its id in square brackets, for
    example `[dev-caches]`. The groups:
    - «Done without asking»: caches, logs, the Trash (items trashed more than a
-     day ago), Homebrew's old downloads, unfinished downloads, start-up items
-     of removed apps, Xcode build leftovers. All of it comes back by itself
-     or was already thrown away.
+     day ago; on other disks all of it), Homebrew's old downloads and the
+     packages nothing needs any more (`brew autoremove`), unfinished
+     downloads, start-up items of removed apps, Xcode build leftovers and
+     simulators whose iOS is gone. All of it comes back by itself, was
+     already thrown away or is used by nothing.
    - «Needs the person's choice»: the lines step 4 asks about.
    - «Updates»: what is out of date.
    - «Problems found», «Facts», «Already right»: checks of security and
@@ -92,8 +95,9 @@ Python), not another one.
    /usr/bin/python3 SCRIPT apply
    ```
 
-   It does every «Done without asking» line and prints what it freed. Apps
-   that are open are skipped and named; that is normal.
+   It does every «Done without asking» line and prints what it freed. The
+   caches of apps open when the plan was made are left out and named there;
+   that is normal.
 4. If the plan had choices or updates, ask about them in one message: one
    numbered line each, with its size and what it means, grouped (all
    duplicates as one line, all unused apps as one line with their names).
@@ -140,21 +144,24 @@ old, run step 2 again.
   downloaded models.
 - Trash items trashed in the last day; installers (`.dmg`, `.pkg`) and items
   untouched for 90 days in Downloads; files over 1 GB.
-- Duplicate: files with the same content. The oldest copy stays; the line
+- Duplicate: files of 1 MB or more with the same content in Downloads,
+  Pictures, Movies and Music. The oldest copy stays; the line
   shows which copy stays and which go.
 - Data of an app that is not installed: settings and data left by a removed
   app. A command-line tool can use a name that looks like an app's; say so if
   the name looks like one the person uses.
-- App not opened for 180 days (or never): the app and its data. An app that
+- App in /Applications not opened for 180 days (or never): the app and its data. An app that
   only other programs start (for example an office suite used for file
   conversions in the background) shows as «never opened»; say that when it
   fits.
 - Recent Items: the lists of recent documents, apps and servers.
 - Safari: history, cookies and website data; the person is signed out of
-  every site. Tabs, bookmarks and passwords stay. Safari must be closed.
+  every site. Open tabs, bookmarks and passwords stay; the lists of recently
+  closed tabs and of downloads go. Safari must be closed.
 - Unsigned program that starts by itself: not proof of harm; the person
   knows whether they installed it.
-- Updates: Homebrew (`upd-brew`) and App Store (`upd-mas`). macOS updates are
+- Updates: Homebrew (`upd-brew`) and App Store (`upd-mas`, which needs an
+  administrator). macOS updates are
   only named: the person installs them in System Settings > General >
   Software Update, because the Mac restarts.
 
@@ -177,8 +184,8 @@ If the person wants the same answers next time, offer to keep them:
 /usr/bin/python3 SCRIPT remember --yes ID ... --no ID ... --protect PATH ...
 ```
 
-`--yes` choices and updates are then done without asking, `--no` lines are
-left, and `--protect` paths are never deleted. Settings cannot be given a
+`--yes` choices and updates are then done without asking, `--no` lines
+(choices and settings, not updates) are left, and `--protect` paths are never deleted. Settings cannot be given a
 standing yes. The file is
 `~/.config/macliner/answers.json`; say where it is. Ids of apps, duplicates
 and files are tied to that item, so remember only answers the person meant to
@@ -191,7 +198,7 @@ Desktop, Documents, iCloud Drive and other cloud folders, the Photos, Music,
 TV, iMovie and Final Cut libraries, Mail, Messages, keychains, iPhone
 backups, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.local`, the folders of AI
 assistants and coding agents, virtual machines (Parallels, UTM, Tart,
-Docker), Xcode simulators and archives, downloaded AI models (Ollama, LM
+Docker), Xcode archives and simulators (but for those whose iOS is gone), downloaded AI models (Ollama, LM
 Studio, Hugging Face), browsers that test tools keep in cache folders, and
 files on other disks (their Trash aside). A path the person names is added
 with `remember --protect PATH`.
@@ -234,7 +241,8 @@ do the same run by hand, read-only first:
   script checks first and skips them.
 - `sudo` in an assistant has no terminal to type a password into, and a
   password typed in the person's own Terminal does not carry over. The script
-  never asks for one: it prints the command for the person.
+  never asks for one: it prints the command for the person, unless `sudo`
+  already works without a password.
 - Dates from `mdls` carry a narrow no-break space before AM or PM; the script
   reads only the date.
 - A Homebrew Python printed nothing from `netstat` on one Mac where Apple's
