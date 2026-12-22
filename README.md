@@ -1,28 +1,7 @@
-<picture><source media="(prefers-color-scheme: dark)" srcset="assets/icon-github-dark.png"><img src="assets/icon-github.png" width="128" alt="macliner icon: the delete key sign, a key pointing left with a cross inside"></picture>
+![macliner icon: the delete key sign, a key pointing left with a cross inside](assets/icon-github.png)
 
 # Macliner
 
-Cleans, updates and checks a Mac.
+Cleans and checks a Mac. The skill is text only: it ships no program, downloads nothing, installs nothing and sends nothing. The assistant measures with macOS's own commands (`df`, `du`, `find`, `softwareupdate --list`, `fdesetup status`, `spctl --status`, `csrutil status`), shows a plan with sizes, and deletes only the caches, logs and leftovers listed there after the person says yes. Commands that need a password and updates are shown for the person to run.
 
-## Install
-
-Terminal agents:
-
-```sh
-npx skills add geragarazagh/macliner -g
-```
-
-Claude Code:
-
-```sh
-claude plugin marketplace add geragarazagh/macliner
-claude plugin install macliner@macliner
-```
-
-Gemini CLI:
-
-```sh
-gemini extensions install https://github.com/geragarazagh/macliner
-```
-
-Any other agent: paste the text of [`SKILL.md`](skills/macliner/SKILL.md) into its instructions.
+macOS only, in an assistant that runs commands on the Mac itself.
