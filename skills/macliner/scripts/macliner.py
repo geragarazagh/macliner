@@ -36,7 +36,9 @@ import unicodedata
 HOME = os.path.expanduser("~")
 H = lambda p: os.path.join(HOME, p)
 ENV = dict(os.environ, PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + os.environ.get("PATH", ""),
-           HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ENV_HINTS="1", HOMEBREW_NO_ASK="1", NO_COLOR="1", TERM="dumb")
+           HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ENV_HINTS="1", HOMEBREW_NO_ASK="1",
+           HOMEBREW_NO_AUTOREMOVE="1",  # else «cleanup» and «uninstall» remove unasked what [brew-unused] asks about
+           NO_COLOR="1", TERM="dumb")
 DEFAULT_PLAN = os.path.join(tempfile.gettempdir(), "macliner-plan.json")
 ANSWERS = H(".config/macliner/answers.json")
 # Until 0.2.0 (2026-11-18) the skill was named mac-clean and kept its answers here: read once if the new file is
@@ -78,7 +80,7 @@ LIBRARIES = (".photoslibrary", ".migratedphotolibrary", ".aplibrary", ".imovieli
 UNPROTECTED = ["/Volumes/*/.Trashes/%d/*" % os.getuid()]
 # Folders in ~/Library/Caches that are package caches of developer tools: deleting them is safe but the next
 # build downloads everything again, so they are a choice, not a sweep.
-DEV_CACHES = {"pip", "pypoetry", "Yarn", "go-build", "CocoaPods", "org.carthage.CarthageKit", "node-gyp", "pnpm",
+DEV_CACHES = {"pip", "Yarn", "go-build", "CocoaPods", "org.carthage.CarthageKit", "node-gyp", "pnpm",
               "deno", "bun", "composer", "uv", "Homebrew"}
 # Apple's own caches without a com.apple. prefix: system services manage them (sync state, maps, wallet).
 APPLE_CACHE_NAMES = {"CloudKit", "GeoServices", "PassKit", "FamilyCircle", "Animoji", "AppleMediaServices",
@@ -99,7 +101,7 @@ def run(cmd, timeout=60):
     except subprocess.TimeoutExpired as e:
         got = e.stdout or ""
         got = got.decode("utf-8", "replace") if isinstance(got, bytes) else got
-        return 124, got + "\ntimed out after %d s" % timeout
+        return 124, got.rpartition("\n")[0] + "\ntimed out after %d s" % timeout  # the last line may be cut
     except OSError as e:
         return 127, "%s: %s" % (cmd[0], e)
 
@@ -136,6 +138,9 @@ def norm(p):
 # The person's own paths are taken literally ([2019] in a name is no pattern), as written and as resolved.
 OWN = {norm(f(os.path.expanduser(p))) for p in ANS.get("protect", []) for f in (os.path.abspath, os.path.realpath)}
 GUARD = [norm(g) for g in PROTECTED]
+# but a pattern written into the file by hand (~/Movies/Raw*) goes on working as one
+OWN_GLOBS = [norm(os.path.abspath(os.path.expanduser(p))) for p in ANS.get("protect", [])
+             if re.search(r"[*?]", p) and not os.path.lexists(os.path.expanduser(p))]
 _inside = None
 
 
@@ -144,30 +149,33 @@ def protected(path):
     real = os.path.realpath(full)
     for cand in {real, os.path.abspath(full)}:
         # the exception holds only for what really lies there: a disk image can carry a Trash that is a link elsewhere
-        if cand == real and any(fnmatch.fnmatchcase(cand, u) for u in UNPROTECTED) and norm(cand) not in OWN:
-            continue
+        guard = [] if cand == real and any(fnmatch.fnmatchcase(cand, u) for u in UNPROTECTED) else GUARD
         p = norm(cand)
         while p not in ("/", ""):
-            if p in OWN or p.endswith(LIBRARIES) or any(fnmatch.fnmatchcase(p, g) for g in GUARD):
+            if p in OWN or p.endswith(LIBRARIES) or any(fnmatch.fnmatchcase(p, g) for g in guard + OWN_GLOBS):
                 return True
             p = os.path.dirname(p)
     return False
 
 
-def holds(path):
-    """What inside a folder must not go with it: a protected path, a photo library, another disk. None when nothing."""
+def holds(path, limit=None):
+    """What inside a folder must not go with it: a protected path, a photo library, another disk. None when nothing.
+    With a limit, a folder too large to look through in time counts as holding something."""
     global _inside
     if os.path.islink(path) or not os.path.isdir(path):
         return None
     if _inside is None:
-        _inside = {norm(os.path.realpath(x)): x for g in PROTECTED for x in glob.glob(g)}
+        _inside = {norm(os.path.realpath(x)): x for g in PROTECTED + ANS.get("protect", [])
+                   for x in glob.glob(os.path.expanduser(g))}
         _inside.update((x, x) for x in OWN if x not in _inside)
     here = norm(os.path.realpath(path)).rstrip("/") + "/"
     for x, shown in _inside.items():
         if x.startswith(here):
             return short(shown)
-    dev = os.lstat(path).st_dev
+    dev, end = os.lstat(path).st_dev, time.time() + limit if limit else None
     for root, dirs, _ in os.walk(path):
+        if end and time.time() > end:
+            return "too many files to look through"
         for d in dirs:
             q = os.path.join(root, d)
             try:
@@ -178,12 +186,30 @@ def holds(path):
     return None
 
 
-def newest(path):
-    """The latest change anywhere inside: a folder's own date does not move when a file deep in it does."""
+KEPT = []
+
+
+def stays(p):
+    """For the plan: True when P may not go; it is then named in the plan with its size, not passed over in silence."""
+    why = "never touched" if protected(p) else None
+    if not why:
+        x = holds(p, 20)
+        why = "holds " + x if x else None
+    if why:
+        KEPT.append((p, why))
+    return bool(why)
+
+
+def newest(path, limit=20):
+    """The latest change anywhere inside: a folder's own date does not move when a file deep in it does.
+    A folder too large to look through in time counts as changed now."""
+    end = time.time() + limit
     t = os.lstat(path)
     t = max(t.st_mtime, t.st_ctime)
     if os.path.isdir(path) and not os.path.islink(path):
         for root, dirs, files in os.walk(path):
+            if time.time() > end:
+                return time.time()
             for n in dirs + files:
                 try:
                     t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
@@ -254,17 +280,21 @@ def short(p):
 
 
 # Lines whose content is new every time: yesterday's yes says nothing about today's files.
-ASK_EACH_TIME = ("dl-old", "trash-new", "xtrash-new:", "app:", "orphan:")
+ASK_EACH_TIME = ("dl-old", "dl-installers", "dl-partial", "brew-unused", "sim-unavailable", "trash-new", "xtrash-new:", "app:", "orphan:")
 
 
 def add(id, cls, title, size=None, paths=(), action=None, why="", detail=()):
     """cls: auto (done without asking), ask (a person's choice), update, setting (left as macOS has it unless the
     person asks), warn (a problem), report (a fact), keep (never touched), ok (a check that is right)."""
+    raw = id
     id = re.sub(r"[^\w .,:/~+@%#()\[\]=-]", "_", id)  # ids are typed into a shell in single quotes
+    if id != raw:  # «Bob's» and «Bob!s» must not share one standing answer
+        id += "~" + hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:4]
+    said = lambda key: bool({id, raw, re.sub("=.*", "", id)} & set(ANS.get(key, [])))
     title, detail = clean(title), [clean(d) for d in detail]
-    if cls in ("auto", "ask", "setting") and (id in ANS.get("no", []) or re.sub("=.*", "", id) in ANS.get("no", [])):
+    if cls in ("auto", "ask", "setting") and said("no"):
         cls, title, action = "keep", title + " (left: standing answer)", None
-    elif cls in ("ask", "update") and id in ANS.get("yes", []) and not id.startswith(ASK_EACH_TIME):
+    elif cls in ("ask", "update") and said("yes") and not id.startswith(ASK_EACH_TIME):
         cls, title = "auto", title + " (standing answer: yes)"
     ITEMS.append(dict(id=id, cls=cls, title=title, size=size, paths=list(paths), action=action, why=why,
                       detail=list(detail)))
@@ -309,12 +339,13 @@ def running_apps():
 
 
 RUN_IDS, RUN_NAMES = running_apps()
-RUN_VENDORS = {i.split(".")[1] for i in RUN_IDS if i.count(".") >= 2 and not i.startswith("com.apple.")}
 
 
-def is_open(name):
+def is_open(name, ids=None, names=None):
+    ids, names = ids or RUN_IDS, names or RUN_NAMES
     n = name.lower()
-    return n in RUN_IDS or n in RUN_NAMES or n in RUN_VENDORS
+    return n in ids or n in names or any(i.count(".") >= 2 and i.split(".")[1] == n and not i.startswith("com.apple.")
+                                         for i in ids)
 
 
 # ------------------------------------------------------------------------------------------------ the sweep
@@ -329,15 +360,22 @@ def caches():
         owner = root.split("/Containers/")[1].split("/")[0] if "/Containers/" in root else None
         if owner and (owner.startswith("com.apple.") or is_open(owner)):
             continue
-        for n in listdir(root):
+        names = listdir(root)
+        # Google's folder holds Chrome's cache beside Android Studio's Local History: then its folders one by one
+        inside = [n for n in names if not n.startswith(("com.apple.", ".")) and holds(os.path.join(root, n), 20)]
+        names = [n for n in names if n not in inside] + [os.path.join(n, x) for n in inside for x in listdir(os.path.join(root, n))]
+        for n in names:
             p = os.path.join(root, n)
-            if protected(p) or holds(p) or n.startswith("com.apple.") or n in APPLE_CACHE_NAMES or n.startswith("."):
+            top = n.split("/")[0]
+            if n.startswith("com.apple.") or n in APPLE_CACHE_NAMES or n.startswith(".") or top == "pypoetry":
+                continue
+            if stays(p):
                 continue
             if root == H("Library/Caches") and n in DEV_CACHES:
                 dev.append(p)
                 continue
-            if not owner and is_open(n):
-                skipped.append(n)
+            if not owner and (is_open(top) or is_open(os.path.basename(n))):
+                skipped.append(top)
                 continue
             s = size_of(p, 30)  # None: too much to count in time, so surely large
             (big if s is None or s >= 1e9 else sweep).append((p, s))
@@ -348,7 +386,8 @@ def caches():
             ["%s  %s" % (human(s), short(p)) for p, s in sweep[:8]]
             + (["skipped, app open: " + ", ".join(sorted(set(skipped)))] if skipped else []))
     for p, s in big:
-        add("bigcache:" + os.path.basename(p), "ask", "Large cache: " + short(p), s, [p], {"kind": "paths"},
+        add("bigcache:" + os.path.basename(p), "ask", "Large cache%s: %s" % (" (too many files to measure)" if s is None
+            else "", short(p)), s, [p], {"kind": "paths", "caches": True},
             "a cache this large may hold something slow to get back (offline media, downloaded models)")
     dev = [(p, size_of(p, 60) or 0) for p in dev if p != H("Library/Caches/Homebrew")]
     dev = [(p, s) for p, s in dev if not holds(p)]
@@ -364,7 +403,7 @@ def caches():
 
 def logs():
     paths = [os.path.join(H("Library/Logs"), n) for n in listdir(H("Library/Logs"))]
-    paths = [p for p in paths if not protected(p) and not holds(p) and not os.path.basename(p).startswith(".")]
+    paths = [p for p in paths if not os.path.basename(p).startswith(".") and not stays(p)]
     sized = [(p, size_of(p, 20) or 0) for p in paths]
     if sized:
         add("logs", "auto", "App logs and crash reports: " + n_(len(sized), "item"), sum(s for _, s in sized),
@@ -377,7 +416,7 @@ def trash():
     old, fresh, now = [], [], time.time()
     for n in listdir(H(".Trash")):
         p = os.path.join(H(".Trash"), n)
-        if n == ".DS_Store" or protected(p) or holds(p):
+        if n == ".DS_Store" or stays(p):
             continue
         try:
             moved = os.lstat(p).st_ctime  # moving into the Trash changes ctime: «when it was trashed»
@@ -398,15 +437,18 @@ def trash():
         if os.path.realpath(v) == "/" or os.path.realpath(t) != os.path.join(os.path.realpath(v), ".Trashes", uid):
             continue
         name, old, fresh = os.path.basename(v), [], []
+        kind = re.search(r" on %s \((\w+)" % re.escape(os.path.realpath(v)), run(["mount"], 10)[1])
+        dated = bool(kind) and kind.group(1) in ("apfs", "hfs")  # USB sticks' formats do not keep the date of a move
         for n in listdir(t):
             p = os.path.join(t, n)
-            if not protected(p) and not holds(p):
-                (fresh if now - os.lstat(p).st_ctime < 86400 else old).append((p, size_of(p, 60) or 0))
+            if n != ".DS_Store" and not stays(p):
+                (fresh if not dated or now - os.lstat(p).st_ctime < 86400 else old).append((p, size_of(p, 60) or 0))
         if old:
             add("xtrash:" + name, "auto", "Trash of the disk «%s»: %s trashed more than a day ago" % (name, n_(len(old), "item")),
                 sum(x for _, x in old), [p for p, _ in old], {"kind": "paths", "outside": True})
         if fresh:
-            add("xtrash-new:" + name, "ask", "Trash of the disk «%s»: %s trashed in the last day" % (name, n_(len(fresh), "item")),
+            add("xtrash-new:" + name, "ask", "Trash of the disk «%s»: %s trashed %s" % (name, n_(len(fresh), "item"),
+                "in the last day" if dated else "(this disk keeps no dates of it)"),
                 sum(x for _, x in fresh), [p for p, _ in fresh], {"kind": "paths", "outside": True},
                 "something trashed minutes ago may still be wanted", [os.path.basename(p) for p, _ in fresh])
 
@@ -418,7 +460,7 @@ def homebrew():
     m = re.search(r"free approximately ([\d.]+)\s*([KMGT]?B)", out)
     size = int(float(m.group(1)) * {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}[m.group(2)]) if m else 0
     rc, out2 = run(["brew", "autoremove", "-n"], 120)
-    gone = [l.split()[-1] for l in out2.splitlines() if l.strip() and not l.startswith("==>")]
+    gone = re.findall(r"^([a-z0-9][\w@+./-]*)$", out2, re.M) if rc == 0 else []
     if size:
         add("brew", "auto", "Homebrew: old versions, downloads", size,
             action={"kind": "brew", "cmds": [["brew", "cleanup", "--prune=all"]]},
@@ -436,7 +478,7 @@ def downloads():
     partial, installers, old, now = [], [], [], time.time()
     for n in listdir(d):
         p = os.path.join(d, n)
-        if protected(p) or holds(p):
+        if stays(p):
             continue
         try:
             last = newest(p)
@@ -565,6 +607,16 @@ def large_files():
                 "a file this size is usually there on purpose")
 
 
+# Folders that Finder shows as one document, and the files that make a plain folder one project: a second copy inside
+# is a part of the work.
+DOCUMENTS = LIBRARIES + tuple("." + x for x in (
+    "app bundle framework plugin component vst vst3 kext pkg mpkg logicx band fcpproject lrdata lrlibrary cocatalog "
+    "theater dvdmedia pages numbers key rtfd scriv sparsebundle xcodeproj xcworkspace xcassets playground workflow "
+    "graffle oo3 pvm utm vmwarevm ptx rpp-bak").split())
+PROJECTS = (".als", ".flp", ".cpr", ".ptx", ".pts", ".rpp", ".prproj", ".aep", ".drp", ".aup", ".aup3", ".veg", ".blend",
+            ".lrcat")
+
+
 def duplicates():
     """Same content, same size, 1 MB and up, in Downloads, Pictures, Movies, Music (never in libraries)."""
     dirs = [H(x) for x in (("Downloads",) if FDA else ()) + ("Pictures", "Movies", "Music") if os.path.isdir(H(x))]
@@ -572,9 +624,10 @@ def duplicates():
     for d in dirs:
         for root, subdirs, files in os.walk(d):
             subdirs[:] = [s for s in subdirs if not protected(os.path.join(root, s)) and not s.startswith(".")
-                          # a folder with an extension is a document (Logic, Final Cut, Lightroom data, an app):
-                          # a second copy inside it is a part of it
-                          and not re.search(r"\.[A-Za-z][A-Za-z0-9-]{1,19}$", s)]
+                          and not s.lower().endswith(DOCUMENTS)]
+            if any(n.lower().endswith(PROJECTS) for n in files):  # its folder is one work: nothing in it is «extra»
+                subdirs[:] = []
+                continue
             for n in files:
                 p = os.path.join(root, n)
                 try:
@@ -645,7 +698,8 @@ def app_data(bid, name):
     if bid.lower() in TWICE:  # another copy of the app uses the same data
         return []
     maker = ".".join(bid.lower().split(".")[:2]) + "."
-    shared = any(i.startswith(maker) and i != bid.lower() for i in APPS)  # a folder named «Firefox» serves both editions
+    shared = maker not in ("com.github.", "io.github.", "com.electron.") and any(
+        i.startswith(maker) and i != bid.lower() for i in APPS)  # a folder named «Firefox» serves both editions
     cands = [L + "/Containers/" + bid, L + "/Application Support/" + bid] + ([] if shared else [
              L + "/Application Support/" + name, L + "/Logs/" + name]) + [
              L + "/Caches/" + bid, L + "/HTTPStorages/" + bid, L + "/WebKit/" + bid,
@@ -723,7 +777,9 @@ def unused_apps():
         add("app:" + name, "ask", "App %s: %s" % (when, name), (size_of(a, 60) or 0) + sum(size_of(p, 30) or 0 for p in data),
             [a] + data, {"kind": "app", "app": bid, "cask": casks.get(name), "outside": not os.access(a, os.W_OK)},
             "removing an app and its data is the person's choice",
-            ["removed by: " + how] + ["with its data: " + short(p) for p in data])
+            ["removed by: " + how] + ["with its data: " + short(p) for p in data]
+            + (["stays, another app may use it: " + short(p) for p in (H("Library/Application Support/" + name[:-4]),)
+                if os.path.isdir(p) and p not in data]))
     if unknown:
         UNFINISHED.add("unused_apps")
         NOTES.append("Spotlight has no dates for %s, so when they were last opened is not known: %s"
@@ -823,15 +879,20 @@ def security():
     listen = sorted({(m.group(1), m.group(2)) for m in
                      re.finditer(r"^tcp\S*\s+\d+\s+\d+\s+\S*?[.:](\d+)\s+\S+\s+LISTEN\s.*?\s(\S+?):\d+\s", out, re.M)
                      if not re.match(r"(127\.|::1|localhost)", m.group(0).split()[3])})
+    known = bool(re.search(r"^tcp\S*\s+\d+\s+\d+\s+\S*?[.:]\d+\s+\S+\s+LISTEN\s.*?\s\S+?:\d+\s", out, re.M))
     if listen:
         add("net-listen", "report", "Programs that accept connections from the network",
             detail=["%s on port %s" % (p, port) for port, p in listen], why="the firewall decides who reaches them")
 
     # Settings that trade comfort for safety or privacy. The baseline is how macOS ships: the plan names each
     # one as a fact with its trade-off and changes it only when the person asks («apply --only ID»).
-    known = bool(listen) or "LISTEN" not in out  # netstat of another macOS may print other columns
-    fw_on = "enabled" in run([fw, "--getglobalstate"], 10)[1]
-    stealth = "stealth mode is on" in run([fw, "--getstealthmode"], 10)[1]
+    # no line in the known form: netstat failed or prints other columns, so nothing can be said (KNOWN above)
+
+    def state_of(flag, on, off):
+        out = run([fw, flag], 10)[1].lower()
+        return True if re.search(on, out) else False if re.search(off, out) else None
+    fw_on = state_of("--getglobalstate", r"enabled|blocking all", r"disabled")
+    stealth = state_of("--getstealthmode", r"stealth mode (is on|enabled)", r"stealth mode (is off|disabled)")
     airplay = any(p.startswith("ControlCe") or p.endswith("Receiver") for port, p in listen if port in ("5000", "7000"))
     analytics = rd("/Library/Application Support/CrashReporter/DiagnosticMessagesHistory.plist", "AutoSubmit") == "1"
     auto_macos = rd(su, "AutomaticallyInstallMacOSUpdates") == "1"
@@ -855,6 +916,7 @@ def security():
          "General > Sharing", None),
     ]:
         # the id names what the line does, so «turn it on» can never turn it off
+        cmd = cmd if state is not None else None
         add("set:" + id + ("=off" if state else "=on") * bool(cmd), "setting",
             "%s: %s" % (title, "not known" if state is None else "on" if state else "off"), why=trade,
             action={"kind": "cmd", "cmd": cmd} if cmd else None)
@@ -892,6 +954,16 @@ def hardware():
                 except OSError:
                     pass
     add("hw-panics", "warn" if n else "ok", "Kernel panics (sudden restarts) in 30 days: %d" % n)
+
+
+def kept_back():
+    """What the Trash, Downloads, caches and logs hold but may not lose: said, since it can be the largest thing there."""
+    seen = set()
+    for p, why in KEPT:
+        s = size_of(p, 20)
+        if p not in seen and (s is None or s >= 50e6):
+            add("kept:" + short(p), "keep", "%s (%s)" % (short(p), why), s)
+        seen.add(p)
 
 
 def keep_list():
@@ -965,6 +1037,7 @@ def this_mac():
 
 def save(path, data):
     """Written whole or not at all, readable by this user only."""
+    path = os.path.realpath(path)  # a link kept by a dotfile manager stays a link
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".macliner-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
@@ -999,7 +1072,7 @@ def make_plan(path):
         NOTES.append("Full Disk Access is on: Downloads, the Trash, Safari and the apps' own containers were read.")
     empty = []
     for fn in (caches, logs, trash, homebrew, downloads, recent_items, safari, startup, developer, large_files,
-               duplicates, orphans, unused_apps, updates, security, hardware, keep_list):
+               duplicates, orphans, unused_apps, updates, security, hardware, kept_back, keep_list):
         t = time.time()
         n = len(ITEMS)
         try:
@@ -1010,7 +1083,7 @@ def make_plan(path):
             NOTES.append("slow step: %s took %d s" % (fn.__name__, time.time() - t))
         # Without Full Disk Access these three return unread: the note above says so, «nothing found» would be false.
         unread = not FDA and fn in (trash, downloads, safari)
-        if len(ITEMS) == n and fn.__name__ != "keep_list" and not unread and fn.__name__ not in UNFINISHED:
+        if len(ITEMS) == n and fn.__name__ not in ("keep_list", "kept_back") and not unread and fn.__name__ not in UNFINISHED:
             empty.append(fn.__name__.replace("_", " "))
     if empty:  # so a group missing from the plan reads as checked and empty, not as skipped
         NOTES.append("Checked, nothing found: " + ", ".join(empty) + ".")
@@ -1070,13 +1143,16 @@ def apply(path, only):
     need_admin = []
     open_ids, open_names = running_apps()
     free0 = free_bytes()
-    dups = [(i["action"]["stays"], i["paths"]) for i in plan["items"] if (i.get("action") or {}).get("stays")]
+    dups = [[i["action"]["stays"]] + i["paths"] for i in plan["items"] if (i.get("action") or {}).get("stays")]
     told = 0
 
     def last_copy(p):
-        """True when P is, or holds, the copy of a duplicate that was to stay and the others are gone."""
-        return any((k == p or k.startswith(p.rstrip("/") + "/")) and not any(os.path.lexists(o) for o in others)
-                   for k, others in dups)
+        """True when P is, or holds, the only copy left of what the plan lists as a duplicate."""
+        for copies in dups:
+            mine = [c for c in copies if c == p or c.startswith(p.rstrip("/") + "/")]
+            if any(os.path.lexists(c) for c in mine) and not any(os.path.lexists(c) for c in copies if c not in mine):
+                return True
+        return False
 
     for i in chosen:
         for f in failed[told:]:  # said as it happens: a run cut off in the middle must leave a trace
@@ -1099,10 +1175,14 @@ def apply(path, only):
                 if a.get("stays") and (not os.path.isfile(a["stays"]) or digest(a["stays"]) != a["sha256"]):
                     raise RuntimeError("the copy that was to stay is gone or changed; nothing deleted")
                 for p in i["paths"]:
+                    if not os.path.lexists(p):
+                        continue
                     try:
                         base = p.split("/Containers/")[1].split("/")[0] if "/Containers/" in p else os.path.basename(p)
-                        if a.get("caches") and (base.lower() in open_ids or base.lower() in open_names):
-                            continue  # opened since the plan was made
+                        vendor = short(p).split("/")[3] if short(p).startswith("~/Library/Caches/") else base
+                        if a.get("caches") and (is_open(base, open_ids, open_names) or is_open(vendor, open_ids, open_names)):
+                            skipped.append("%s: opened since the plan, its cache stays" % short(p))
+                            continue
                         if a.get("stays") and digest(p) != a["sha256"]:
                             raise OSError("changed since the plan, not deleted: " + short(p))
                         if not a.get("stays") and last_copy(p):
@@ -1174,14 +1254,18 @@ def apply(path, only):
                 x = protected(app) or holds(app)
                 if x:
                     raise PermissionError("never-touch list, not deleted: " + short(app))
-                if a.get("cask"):
+                if not os.path.lexists(app):
+                    pass  # removed since by the person's own command: its data is what is left to do
+                elif a.get("cask"):
                     rc, out = run(["brew", "uninstall", "--cask", a["cask"]], 600)
                     if rc:
                         raise RuntimeError("brew uninstall: " + out[-300:])
                 elif a.get("outside"):
                     if not admin:
-                        # its data stays until the app is gone: the next plan offers it as data of an app not installed
                         need_admin.append(shlex.join(["sudo", "rm", "-rf", app]))
+                        if i["paths"][1:]:
+                            skipped.append("%s: its data stays until the app is gone; after the command below run this line again"
+                                           % i["id"])
                         continue
                     else:
                         rc, out = run(["sudo", "-n", "rm", "-rf", app], 120)
