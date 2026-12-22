@@ -33,7 +33,10 @@ person's Mac (`uname -s` must print `Darwin`), say so in one sentence and stop.
   keychains, iPhone backups, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.local`, the
   folders of AI assistants and coding agents, virtual machines (Parallels, UTM,
   Tart, Docker), Xcode archives and simulators, downloaded AI models, browsers
-  that test tools keep in cache folders, other disks.
+  that test tools keep in cache folders, `~/Library/Caches/JetBrains`,
+  `~/Library/Caches/Google/AndroidStudio*` (their Local History),
+  `~/Library/Caches/pypoetry/virtualenvs`, other disks. A folder that holds one
+  of these does not go either.
 
 ## 1. Measure
 
@@ -76,7 +79,8 @@ to step 4 now.
 One message, numbered lines, each with its size and what it means:
 
 - Comes back by itself: folders in `~/Library/Caches` except those that start
-  with `com.apple.`, and what is in `~/Library/Logs`. Leave out the cache of an
+  with `com.apple.`, and except `CloudKit`, `PassKit`, `GeoServices`,
+  `FamilyCircle` and the list above, and what is in `~/Library/Logs`. Leave out the cache of an
   app that is open (`pgrep -fl "/Applications/NAME.app"`).
 - Costs something: the Trash; Xcode's DerivedData and package caches (the next
   build makes or downloads them again); a single cache over 1 GB (it may hold

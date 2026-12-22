@@ -81,7 +81,7 @@ Python), not another one.
    all steps.
 
    A group the plan does not print is empty: say «nothing found» for it, not
-   that it was not checked, unless a note says that a search ran out of time. Facts such as «App Store updates were not
+   that it was not checked, unless a note says that a search ran out of time or could not be done. Facts such as «App Store updates were not
    checked: the mas tool is not installed» are reported as they stand; install
    `mas` only with the person's yes (section «Install what is missing»).
 
@@ -118,7 +118,8 @@ Python), not another one.
    ```
 
    Write the ids without the square brackets, each in single quotes, because
-   some hold spaces: `--only 'app:Video Tool.app' 'dup:3f2a9c01be'`.
+   some hold spaces (updates can take long: run them in the background or with
+   a longer time limit): `--only 'app:Video Tool.app' 'dup:3f2a9c01be'`.
    «All duplicates» means every `dup:` id; «yes to everything» means every
    id of step 4. No answer, or «no», means nothing.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
@@ -197,8 +198,8 @@ If the person wants the same answers next time, offer to keep them:
 
 `--yes` choices and updates are then done without asking, `--no` lines
 (choices and settings, not updates) are left, and `--protect` paths are never deleted. Settings cannot be given a
-standing yes, nor can lines whose content is new every time (old downloads,
-fresh Trash, unused apps, data of removed apps). The file is
+standing yes, nor can lines whose content is new every time (Downloads,
+fresh Trash, unused apps and packages, simulators, data of removed apps). The file is
 `~/.config/macliner/answers.json`; say where it is. Ids of apps, duplicates
 and files are tied to that item, so remember only answers the person meant to
 keep («never ask about Safari again»).
