@@ -284,16 +284,26 @@ ASK_EACH_TIME = ("dl-old", "dl-installers", "dl-partial", "brew-unused", "sim-un
                  "large:")
 
 
+def typed(raw):
+    """The id as it is typed into a shell in single quotes."""
+    id = re.sub(r"[^\w .,:/~+@%#()\[\]=-]", "_", raw)
+    if id != raw:  # «Bob's» and «Bob!s» must not share one standing answer
+        id += "~" + hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:4]
+    return id
+
+
+def former(id):
+    """Until 0.2.4 a large cache was known by its last folder's name."""
+    return typed("bigcache:" + os.path.basename(id)) if id.startswith("bigcache:") else id
+
+
 def add(id, cls, title, size=None, paths=(), action=None, why="", detail=()):
     """cls: auto (done without asking), ask (a person's choice), update, setting (left as macOS has it unless the
     person asks), warn (a problem), report (a fact), keep (never touched), ok (a check that is right)."""
     raw = id
-    id = re.sub(r"[^\w .,:/~+@%#()\[\]=-]", "_", id)  # ids are typed into a shell in single quotes
-    if id != raw:  # «Bob's» and «Bob!s» must not share one standing answer
-        id += "~" + hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:4]
-    # Until 0.2.4 a large cache was known by its last folder's name: a «no» given then still holds, a «yes» is asked again.
-    former = {"bigcache:" + os.path.basename(raw)} if raw.startswith("bigcache:") else set()
-    said = lambda key: bool(({id, raw, re.sub("=.*", "", id)} | (former if key == "no" else set())) & set(ANS.get(key, [])))
+    id = typed(raw)
+    # A «no» given to the former name still holds, a «yes» is asked again.
+    said = lambda key: bool(({id, raw, re.sub("=.*", "", id)} | ({former(raw)} if key == "no" else set())) & set(ANS.get(key, [])))
     title, detail = clean(title), [clean(d) for d in detail]
     if cls in ("auto", "ask", "setting") and said("no"):
         cls, title, action = "keep", title + " (left: standing answer)", None
@@ -1326,11 +1336,11 @@ def list_lines(path, ids):
     plan = read_plan(path)
     if plan is None:
         return 2
-    ids = every_dup(ids, plan, ("ask", "auto", "keep"))
+    ids = every_dup(every_dup(ids, plan), plan, ("auto", "keep"))  # those to decide on; with none, the rest
     for i in plan["items"]:
         if i["id"] in ids:
             print("[%s] %s" % (i["id"], i["title"]))
-            for x in i["paths"] or i["detail"]:
+            for x in i["detail"] if i["id"].startswith("dup:") else i["paths"] or i["detail"]:  # which copy stays, which go
                 print("  " + clean(short(x)))
     unknown = set(ids) - {i["id"] for i in plan["items"]}
     if unknown or not ids:
@@ -1364,8 +1374,9 @@ def remember(argv):
             if v not in lst:
                 lst.append(v)
             other = {"yes": "no", "no": "yes"}.get(key)
-            if other and v in a.get(other, []):
-                a[other].remove(v)
+            for x in {v, former(v)} if other else ():
+                if x in a.get(other, []):
+                    a[other].remove(x)
         else:
             print("usage: macliner.py remember --yes ID ... --no ID ... --protect PATH ...", file=sys.stderr)
             return 64
