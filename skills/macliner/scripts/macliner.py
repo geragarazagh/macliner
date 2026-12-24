@@ -120,6 +120,9 @@ def load_answers():
             a = json.load(f)
         if not (isinstance(a, dict) and all(isinstance(a.get(k, []), list) for k in ("yes", "no", "protect"))):
             raise ValueError("not an answers file")
+        odd = [x for x in a.get("protect", []) if not isinstance(x, str) or not x.startswith(("/", "~"))]
+        if odd:  # a slip of the pen there would protect nothing
+            raise ValueError("in «protect», not a path from / or ~: " + ", ".join(map(str, odd)))
         return a
     except (OSError, ValueError) as e:
         # read as empty, it would drop every protected path without a word
@@ -184,6 +187,20 @@ def holds(path, limit=None):
                     return q
             except OSError:
                 pass
+    return None
+
+
+# Lines carried out by another program's command name no paths: what the person protects inside its place holds the line.
+PLACES = {"brew": (H("Library/Caches/Homebrew"), "/opt/homebrew", "/usr/local/Homebrew", "/usr/local/Cellar", "/usr/local/Caskroom"),
+          "brew-unused": ("/opt/homebrew", "/usr/local/Cellar"), "sim-unavailable": (H("Library/Developer/CoreSimulator"),)}
+
+
+def guarded(id):
+    """The person's own protected path that lies in the place of this line's command, or around it; else None."""
+    for x in OWN:
+        for q in map(norm, PLACES.get(id, ())):
+            if (x + "/").startswith(q + "/") or (q + "/").startswith(x.rstrip("/") + "/"):
+                return x
     return None
 
 
@@ -324,6 +341,8 @@ def add(id, cls, title, size=None, paths=(), action=None, why="", detail=()):
     # A «no» given to the former name still holds, a «yes» is asked again.
     said = lambda key: bool(({id, raw, re.sub("=.*", "", id)} | ({former(raw)} if key == "no" else set())) & set(ANS.get(key, [])))
     title, detail = clean(title), [clean(d) for d in detail]
+    if guarded(id):
+        cls, title, action = "keep", title + " (left: holds the protected %s)" % clean(guarded(id)), None
     if cls in ("auto", "ask", "setting") and said("no"):
         cls, title, action = "keep", title + " (left: standing answer)", None
     elif cls in ("ask", "update") and said("yes") and not id.startswith(ASK_EACH_TIME):
@@ -1035,6 +1054,18 @@ def keep_list():
             "fills; Finder counts it as «purgeable»)" % n)
 
 
+def fold_large():
+    """A big file in Downloads is asked about in the line that would take it: with a second question of its own a yes to
+    one was undone by the other. One with a standing answer keeps its line."""
+    lines = [(i, p) for i in ITEMS if i["id"].startswith("dl-") and i["cls"] == "ask" for p in i["paths"]]
+    for b in [i for i in ITEMS if i["id"].startswith("large:") and i["cls"] == "ask"]:
+        for i, p in lines:
+            if (b["paths"][0] + "/").startswith(p + "/"):
+                ITEMS.remove(b)
+                i["detail"].insert(0, "%s  %s%s" % (human(b["size"]), clean(short(b["paths"][0])), "" if b["paths"][0] == p else "  (inside a folder of this line)"))
+                break
+
+
 # --------------------------------------------------------------------------------------------------- plan
 
 def free_bytes():
@@ -1142,6 +1173,10 @@ def make_plan(path):
         unread = not FDA and fn in (trash, downloads, safari)
         if len(ITEMS) == n and fn.__name__ not in ("keep_list", "kept_back") and not unread and fn.__name__ not in UNFINISHED:
             empty.append(fn.__name__.replace("_", " "))
+    fold_large()
+    lost = [p for p in ANS.get("protect", []) if not re.search(r"[*?]", p) and not os.path.lexists(os.path.expanduser(p))]
+    if lost:
+        NOTES.append("Protected in answers.json but not on the disk (gone, unplugged or misspelt): " + ", ".join(map(clean, lost)))
     if empty:  # so a group missing from the plan reads as checked and empty, not as skipped
         NOTES.append("Checked, nothing found: " + ", ".join(empty) + ".")
     seen = {}
@@ -1225,7 +1260,8 @@ def apply(path, only):
     # A file or an app's data with a line of its own and no yes to it (or a standing no) is not taken by a group's line:
     # a film may stand among the old downloads too.
     single = ("large:", "orphan:")
-    own = [(i, p.rstrip("/") + "/") for i in plan["items"] if i["id"].startswith(single) and i["cls"] in ("ask", "keep")
+    # A standing «no» holds for whatever line would take the same path.
+    own = [(i, p.rstrip("/") + "/") for i in plan["items"] if (i["cls"] == "keep" or i["cls"] == "ask" and i["id"].startswith(single))
            and i["id"] not in only for p in i["paths"] if os.path.lexists(p)]  # gone: answered in an earlier «apply»
     for i in chosen:
         a = i.get("action") or {}
@@ -1235,7 +1271,7 @@ def apply(path, only):
         named = a.get("caches") or a.get("stays")
         for p in list(i["paths"]):
             q = p.rstrip("/") + "/"
-            by = next((x["id"] for x, o in own if (x["cls"] == "keep" or not named) and (q.startswith(o) or o.startswith(q))), None)
+            by = next((x["id"] for x, o in own if (x["cls"] == "keep" and (x["id"].startswith(single) or not a.get("stays")) or not named) and (q.startswith(o) or o.startswith(q))), None)
             if by:
                 i["paths"].remove(p)
                 skipped.append("%s: left, %s has a line of its own without a yes" % (short(p), by))
@@ -1255,6 +1291,9 @@ def apply(path, only):
                 continue
             if a.get("app") == "com.apple.dt.Xcode" and run(["pgrep", "-qx", "xcodebuild"], 5)[0] == 0:
                 skipped.append("%s: a build is running (xcodebuild); run this line again after it" % i["id"])
+                continue
+            if guarded(i["id"]):  # protected since the plan
+                skipped.append("%s: left, it holds the protected %s" % (i["id"], clean(guarded(i["id"]))))
                 continue
             if k == "paths" and not i["paths"]:
                 continue

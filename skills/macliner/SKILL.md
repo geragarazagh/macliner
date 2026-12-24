@@ -102,7 +102,7 @@ Python), not another one.
    numbered line each, with its size and what it means, grouped (all
    duplicates as one line, all unused apps as one line with their names).
    Take the meaning from the line and its text in brackets. A long line shows
-   twelve names and how many more there are: say the number, and show the
+   twelve names (a file over 1 GB in it always comes first, with its size: name it in the question) and how many more there are: say the number, and show the
    rest when the person wants to see them (`SCRIPT list 'dl-old'`; duplicates the
    plan did not show, with the copy that stays: `SCRIPT list 'dup:*'`). For example:
    «3. Delete the app VideoTool (850 MB), not opened since March, with its
