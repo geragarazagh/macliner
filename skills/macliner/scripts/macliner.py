@@ -457,7 +457,8 @@ def caches():
             dev.append((p, size_of(p, 60)))  # None: too much to count in time, so surely large
     dev = [(p, s) for p, s in dev if s is None or s > 1e6]
     if dev:
-        add("dev-caches", "ask", "Package caches of developer tools: " + n_(len(dev), "folder"), sum(s or 0 for _, s in dev),
+        add("dev-caches", "ask", "Package caches of developer tools: " + n_(len(dev), "folder")
+            + (" (one or more with too many files to measure, not in the size)" if any(s is None for _, s in dev) else ""), sum(s or 0 for _, s in dev),
             [p for p, _ in dev], {"kind": "paths"}, "safe to delete, but the next build downloads them again",
             ["%s  %s" % (human(s), short(p)) for p, s in sorted(dev, key=lambda x: -(x[1] or 1e15))])
 
@@ -1069,6 +1070,9 @@ def keep_list():
             "fills; Finder counts it as «purgeable»)" % n)
 
 
+INSIDE = "  (inside a folder of this line)"
+
+
 def fold_large():
     """A big file in Downloads is asked about in the line that would take it: with a second question of its own a yes to
     one was undone by the other. One with a standing answer keeps its line."""
@@ -1077,7 +1081,7 @@ def fold_large():
         for i, p in lines:
             if (b["paths"][0] + "/").startswith(p + "/"):
                 ITEMS.remove(b)
-                i["detail"].insert(0, "%s  %s%s" % (human(b["size"]), clean(short(b["paths"][0])), "" if b["paths"][0] == p else "  (inside a folder of this line)"))
+                i["detail"].insert(0, "%s  %s%s" % (human(b["size"]), clean(short(b["paths"][0])), "" if b["paths"][0] == p else INSIDE))
                 break
 
 
@@ -1201,6 +1205,9 @@ def make_plan(path):
             i["id"] += "#%d" % seen[i["id"]]
         else:
             seen[i["id"]] = 1
+    for i in ITEMS:  # a file put in the place of a listed one, with an old date, is another file: «apply» compares
+        if i["id"].startswith(STILL):
+            i["inodes"] = {p: os.lstat(p).st_ino for p in i["paths"] if os.path.lexists(p)}
     plan = dict(mac=this_mac(), date=time.strftime("%Y-%m-%d %H:%M"), host=socket.gethostname(),
                 macos=run(["sw_vers", "-productVersion"], 5)[1].strip(), free=free_bytes(),
                 begun=T0, seconds=int(time.time() - T0), notes=NOTES, items=ITEMS, file=path, fda=FDA)
@@ -1239,6 +1246,10 @@ def every_dup(ids, plan, classes=("ask",)):
     return [y for x in ids for y in (dups if x == "dup:*" and dups else [x])]
 
 
+# Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
+STILL = ("dl-partial", "dl-old", "dl-installers", "large:")
+
+
 def apply(path, only, keep=()):
     plan = read_plan(path)
     if plan is None:
@@ -1255,7 +1266,8 @@ def apply(path, only, keep=()):
     kept = list(dict.fromkeys(plan.get("kept", []) + list(keep)))
     if keep:
         save(path, dict(plan, kept=kept))
-    OWN.update(norm(f(k)) for k in kept for f in (os.path.abspath, os.path.realpath))
+    kept = {norm(f(k)) for k in kept for f in (os.path.abspath, os.path.realpath)}
+    OWN.update(kept)
     ids = {i["id"] for i in plan["items"]}
     only = every_dup(only, plan)
     unknown = [x for x in only if x not in ids]
@@ -1270,12 +1282,16 @@ def apply(path, only, keep=()):
     need_admin = []
     open_ids, open_names = running_apps()
     free0 = free_bytes()
+
+    def asked(p):
+        """What to say of P when --keep covers it, or something in it; else None."""
+        q = norm(p) + "/"
+        x = next((x for x in kept if q.startswith(x + "/") or (x + "/").startswith(q)), None)
+        return x and "%s: left%s, as asked with --keep" % (short(p), "" if q.startswith(x + "/") else " with all that is in it")
     dups = [(i["id"], [i["action"]["stays"]] + i["paths"]) for i in plan["items"] if (i.get("action") or {}).get("stays")]
     told = 0
 
     begun = plan.get("begun") or time.mktime(time.strptime(plan["date"], "%Y-%m-%d %H:%M")) - plan["seconds"]
-    # Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
-    still = ("dl-partial", "dl-old", "dl-installers")
 
     def last_copy(p):
         """True when P is, or holds, the only copy left of what the plan lists as a duplicate, or the one it said would stay while the rest go."""
@@ -1329,6 +1345,9 @@ def apply(path, only, keep=()):
             if guarded(i["id"]):  # protected since the plan
                 skipped.append("%s: left, it holds the protected %s" % (i["id"], clean(guarded(i["id"]))))
                 continue
+            if k in ("app", "launch") and asked(i["paths"][0]):
+                skipped.append(asked(i["paths"][0]))
+                continue
             if k == "paths" and not i["paths"]:
                 continue
             if k == "paths":
@@ -1341,6 +1360,10 @@ def apply(path, only, keep=()):
                 for p in i["paths"]:
                     if not os.path.lexists(p):
                         continue
+                    if asked(p):  # so no failure
+                        skipped.append(asked(p))
+                        left += 1
+                        continue
                     try:
                         base = p.split("/Containers/")[1].split("/")[0] if "/Containers/" in p else os.path.basename(p)
                         vendor = short(p).split("/")[3] if short(p).startswith("~/Library/Caches/") else base
@@ -1350,7 +1373,8 @@ def apply(path, only, keep=()):
                             continue
                         if a.get("stays") and digest(p) != a["sha256"]:
                             raise OSError("changed since the plan, not deleted: " + short(p))
-                        if i["id"].startswith(still) and changed(p, begun):
+                        if (i["id"].startswith(STILL) and changed(p, begun)
+                                or i.get("inodes", {}).get(p, os.lstat(p).st_ino) != os.lstat(p).st_ino):
                             skipped.append("%s: left, it has changed since the plan" % short(p))
                             left += 1
                             continue
@@ -1388,6 +1412,8 @@ def apply(path, only, keep=()):
                     if any(x.lower() in open_names for x in apps) or any(x.lower() in open_ids for x in quits) \
                             or token.replace("-", " ") in open_names:
                         held.append(token)
+                if guarded("brew"):  # an upgrade clears old versions by itself, a protected one among them
+                    ENV["HOMEBREW_NO_INSTALL_CLEANUP"] = "1"
                 rc, out = run(["brew", "upgrade", "--formula"], 4 * 3600)
                 if rc:
                     raise RuntimeError("brew upgrade --formula: exit %d: %s" % (rc, out[-300:]))
@@ -1453,6 +1479,9 @@ def apply(path, only, keep=()):
                     raise RuntimeError("the app is still there, so its data was left")
                 errs = []
                 for p in i["paths"][1:]:  # one that must stay does not keep the rest: the next plan has no line for them
+                    if asked(p):
+                        skipped.append(asked(p))
+                        continue
                     try:
                         delete(p)
                     except OSError as e:
@@ -1491,6 +1520,9 @@ def list_lines(path, ids):
             print("[%s] %s" % (i["id"], i["title"]))
             for x in i["detail"] if i["id"].startswith("dup:") else i["paths"] or i["detail"]:  # which copy stays, which go
                 print("  " + clean(short(x)))
+            for x in i["detail"] if i["id"].startswith("dl-") else ():  # large files deeper down: the paths do not name them
+                if x.endswith(INSIDE):
+                    print("  " + x[:-len(INSIDE)].split("  ", 1)[-1])
     unknown = set(ids) - {i["id"] for i in plan["items"]}
     if unknown or not ids:
         print("not in the plan: " + ", ".join(sorted(unknown)) if unknown else "usage: macliner.py list ID ...")

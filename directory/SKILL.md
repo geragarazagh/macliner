@@ -53,8 +53,9 @@ Disk Access: skip that folder and say so in the report.
 ```sh
 df -h /System/Volumes/Data
 du -xhd 1 ~/Library/Caches 2>/dev/null | sort -h | tail -25
-du -xhd 1 ~/Library/Logs 2>/dev/null | sort -h | tail -10
-du -sh ~/.Trash ~/Library/Developer/Xcode/DerivedData ~/.npm ~/.cache 2>/dev/null
+find ~/Library/Logs -mindepth 1 -maxdepth 1 -exec du -sh {} + 2>/dev/null | sort -h | tail -10
+find ~/.Trash -mindepth 1 -maxdepth 1 -exec du -sh {} + 2>/dev/null | sort -h | tail -20
+du -sh ~/Library/Developer/Xcode/DerivedData ~/.npm ~/.cache 2>/dev/null
 find ~/Downloads -maxdepth 1 \( -iname '*.dmg' -o -iname '*.pkg' \) -exec du -h {} +
 find ~/Downloads -mindepth 1 -maxdepth 1 -mtime +90 -exec du -sh {} + | sort -h | tail -20
 find ~ -xdev -type f -size +1G -not -path '*/Library/*' -exec du -h {} + 2>/dev/null

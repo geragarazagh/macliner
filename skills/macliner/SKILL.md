@@ -97,7 +97,10 @@ Python), not another one.
 
    It does every «Done without asking» line and prints what it freed. The
    caches of apps open when the plan was made are left out and named there;
-   that is normal.
+   that is normal. When the person has already named something to leave («clean my Mac, but
+   not X»), see first what these lines hold (`SCRIPT list ID ID ...` with their ids) and add
+   `--keep 'PATH' 'PATH' ...` with every path in them that is X's: for an app its cache and logs, often under
+   its maker's name (Slack: `com.tinyspeck.slackmacgap`).
 4. If the plan had choices or updates, ask about them in one message: one
    numbered line each, with its size and what it means, grouped (all
    duplicates as one line, all unused apps as one line with their names).
@@ -131,17 +134,19 @@ Python), not another one.
    «Yes, but not X»: leave X's own id out of `--only`, and where X is a file or
    a folder add `--keep 'PATH'` with its full path (`SCRIPT list ID` prints them):
    another line may hold it too. The rest goes and X stays, with the folder it lies in
-   when the line names that folder whole (say so); the output's line that it was not
-   deleted is right then, no fault to mend. `--keep` holds for every `apply` of this
+   when the line names that folder whole (say so); the output lists it as
+   skipped, no fault to mend. `--keep` holds for every `apply` of this
    plan. After a new plan give it again with any line that still holds X; in the
    next run X is asked about again.
    Homebrew's and the simulators' lines and the updates go whole or not at all:
    say so and ask again. When `--keep` answers «no such path»,
-   nothing was done: correct the path.
+   nothing was done: correct the path. When it answers «no line of the plan holds this»,
+   nothing was done either: look in `list` for the path under which X stands there and give that one; go on without it
+   only when no line holds anything of X's.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
    apps write new ones): those lines count as done when their size fell. If
-   another line is still there, look at the «failed» lines of
+   a line held what `--keep` left, it comes back with that alone: right, leave it. If another line is still there, look at the «failed» lines of
    the apply output, fix what can be fixed (an app that was open: ask the
    person to quit it, then apply that id again), and name what stays. What was
    left because it changed since the plan, or as the last copy of a duplicate, needs a new yes.
@@ -245,7 +250,9 @@ When only this text is available (pasted into an assistant's instructions),
 do the same run by hand, read-only first:
 
 1. Measure: `df -h /System/Volumes/Data`;
-   `du -sh ~/Library/Caches/* ~/Library/Logs ~/.Trash 2>/dev/null | sort -h | tail -20`;
+   `du -sh ~/Library/Caches/* 2>/dev/null | sort -h | tail -20`;
+   `find ~/Library/Logs -mindepth 1 -maxdepth 1 -exec du -sh {} + 2>/dev/null | sort -h | tail -20`
+   and the same with `~/.Trash` (item by item: the two folders themselves are never deleted);
    `brew cleanup --prune=all -n` and `brew outdated` if Homebrew is there;
    `softwareupdate --list`.
 2. Show the plan with sizes and wait for a yes: caches in `~/Library/Caches`
