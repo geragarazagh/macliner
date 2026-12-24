@@ -950,7 +950,8 @@ def security():
         t = "Password after sleep or screen saver: " + d
         chk("sec-lock", d == "immediate" or bool(n and int(n.group(1)) <= 300), t, t)
     else:
-        add("sec-lock", "warn", "Password after sleep or screen saver: " + ("OFF" if "is off" in out else "not known, macOS gave no answer"))
+        off = "is off" in out
+        add("sec-lock", "warn" if off else "report", "Password after sleep or screen saver: " + ("OFF" if off else "not known, macOS gave no answer"))
     out = run(["profiles", "status", "-type", "enrollment"], 15)[1]
     if "MDM enrollment: Yes" in out:
         add("sec-mdm", "report", "The Mac is managed by an organisation (MDM): its settings may be set by them")
@@ -1239,11 +1240,22 @@ def every_dup(ids, plan, classes=("ask",)):
 
 
 def apply(path, only, keep=()):
-    # As good as protected, for this run alone: a «no» of today is not one for ever.
-    OWN.update(norm(f(k)) for k in keep for f in (os.path.abspath, os.path.realpath))
     plan = read_plan(path)
     if plan is None:
         return 2
+    # As good as protected while this plan is worked off (a line run again must not take them), and no longer: a «no» of today
+    # is not one for ever.
+    held = [norm(f(p)) + "/" for i in plan["items"] for p in i["paths"] + [(i.get("action") or {}).get("stays") or "/nowhere"]
+            for f in (os.path.abspath, os.path.realpath)]
+    held += [norm(q) + "/" for qs in PLACES.values() for q in qs]
+    stray = [k for k in keep if not any(x.startswith(q) or q.startswith(x) for f in (os.path.abspath, os.path.realpath) for x in [norm(f(k)) + "/"] for q in held)]
+    if stray:  # a slip in the path would keep nothing, unsaid
+        print("--keep: no line of the plan holds this, nothing done: " + clean(", ".join(stray)))
+        return 2
+    kept = list(dict.fromkeys(plan.get("kept", []) + list(keep)))
+    if keep:
+        save(path, dict(plan, kept=kept))
+    OWN.update(norm(f(k)) for k in kept for f in (os.path.abspath, os.path.realpath))
     ids = {i["id"] for i in plan["items"]}
     only = every_dup(only, plan)
     unknown = [x for x in only if x not in ids]
@@ -1264,7 +1276,6 @@ def apply(path, only, keep=()):
     begun = plan.get("begun") or time.mktime(time.strptime(plan["date"], "%Y-%m-%d %H:%M")) - plan["seconds"]
     # Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
     still = ("dl-partial", "dl-old", "dl-installers")
-    going = [p.rstrip("/") + "/" for i in chosen if (i.get("action") or {}).get("kind") == "paths" for p in i["paths"]]
 
     def last_copy(p):
         """True when P is, or holds, the only copy left of what the plan lists as a duplicate, or the one it said would stay while the rest go."""
@@ -1298,6 +1309,7 @@ def apply(path, only, keep=()):
                 i["paths"].remove(p)
                 skipped.append("%s: left, %s has a line of its own without a yes" % (short(p), by))
 
+    going = [p.rstrip("/") + "/" for i in chosen if (i.get("action") or {}).get("kind") == "paths" for p in i["paths"] if not protected(p) and not holds(p)]
     for i in chosen:
         for f in failed[told:]:  # said as it happens: a run cut off in the middle must leave a trace
             print("  failed: " + clean(f), flush=True)
@@ -1460,7 +1472,7 @@ def apply(path, only, keep=()):
     for f in failed[told:]:
         print("  failed: " + clean(f))
     for s in skipped:
-        print("  skipped: " + s)
+        print("  skipped: " + clean(s))
     if need_admin:
         print("  needs an administrator; the person can paste these into Terminal:")
         for c in need_admin:

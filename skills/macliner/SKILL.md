@@ -130,8 +130,11 @@ Python), not another one.
 
    «Yes, but not X»: leave X's own id out of `--only`, and where X is a file or
    a folder add `--keep 'PATH'` with its full path (`SCRIPT list ID` prints them):
-   another line may hold it too. The rest goes and X stays, in this run only; the
-   next plan asks again. The output's line that X was not deleted is right then.
+   another line may hold it too. The rest goes and X stays, with the folder it lies in
+   when the line names that folder whole (say so); the output's line that it was not
+   deleted is right then, no fault to mend. `--keep` holds for every `apply` of this
+   plan. After a new plan give it again with any line that still holds X; in the
+   next run X is asked about again.
    Homebrew's and the simulators' lines and the updates go whole or not at all:
    say so and ask again. When `--keep` answers «no such path»,
    nothing was done: correct the path.
@@ -233,7 +236,7 @@ Docker), Xcode archives, simulators (but for those Xcode cannot start, on a yes)
 Android Studio caches (they hold Local History), Poetry environments, downloaded AI models (Ollama, LM
 Studio, Hugging Face), browsers that test tools keep in cache folders, and
 files on other disks (their Trash aside). A folder that holds any of these is
-not deleted either. A path the person names is added
+not deleted either. A path the person wants kept for good is added
 with `remember --protect PATH`.
 
 ## Without the script
