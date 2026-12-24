@@ -122,7 +122,8 @@ Python), not another one.
    some hold spaces (updates can take long: run them in the background or with
    a longer time limit): `--only 'app:Video Tool.app' 'dup:3f2a9c01be'`.
    «All duplicates» is `'dup:*'`; «yes to everything» means every
-   id of step 4. No answer, or «no», means nothing.
+   id of step 4. A large file or an app's data that has its own line and got no
+   yes stays, also when it lies in a group that did: the output names it. No answer, or «no», means nothing.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
    apps write new ones): those lines count as done when their size fell. If

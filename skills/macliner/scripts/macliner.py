@@ -705,6 +705,11 @@ def installed():
 APPS, TWICE = installed()
 
 
+def indexed():
+    """False while Spotlight builds its index anew: every app would seem removed or never opened."""
+    return bool(run(["mdfind", "kMDItemCFBundleIdentifier == 'com.apple.Safari'"], 30)[1].strip())
+
+
 def app_data(bid, name):
     """Where an app keeps its data in the home folder, by bundle id (and by name in Application Support)."""
     L = H("Library")
@@ -725,6 +730,10 @@ def app_data(bid, name):
 
 def orphans():
     """Data in ~/Library named after an app id whose vendor has no app installed any more."""
+    if not indexed():
+        UNFINISHED.update(("orphans", "unused_apps"))
+        NOTES.append("Spotlight is still indexing: data of removed apps and unused apps were not looked for")
+        return
     vendors = {".".join(i.split(".")[:2]) for i in APPS}
     roots = ["Application Support", "HTTPStorages", "WebKit", "Saved Application State", "Preferences"]  # Caches: swept
     if FDA:
@@ -753,6 +762,8 @@ def orphans():
 
 
 def unused_apps():
+    if "unused_apps" in UNFINISHED:
+        return
     casks = {}
     if have("brew"):
         rc, out = run(["brew", "info", "--cask", "--installed", "--json=v2"], 120)
@@ -1184,6 +1195,21 @@ def apply(path, only):
                 return True
         return False
 
+    # A file or an app's data with a line of its own and no yes to it (or a standing no) is not taken by a group's line:
+    # a film may stand among the old downloads too.
+    single = ("large:", "orphan:")
+    own = [(i["id"], p.rstrip("/") + "/") for i in plan["items"] if i["id"].startswith(single) and i["cls"] in ("ask", "keep")
+           and i["id"] not in only for p in i["paths"]]
+    for i in chosen:
+        if (i.get("action") or {}).get("kind") != "paths" or i["id"].startswith(single + ("dup:",)):
+            continue
+        for p in list(i["paths"]):
+            q = p.rstrip("/") + "/"
+            by = next((x for x, o in own if q.startswith(o) or o.startswith(q)), None)
+            if by:
+                i["paths"].remove(p)
+                skipped.append("%s: left, it has a line of its own without a yes: %s" % (short(p), by))
+
     for i in chosen:
         for f in failed[told:]:  # said as it happens: a run cut off in the middle must leave a trace
             print("  failed: " + clean(f), flush=True)
@@ -1196,6 +1222,11 @@ def apply(path, only):
         try:
             if a.get("app") and a["app"].lower() in open_ids:
                 skipped.append("%s: the app is open; quit it and run this line again" % i["id"])
+                continue
+            if a.get("app") == "com.apple.dt.Xcode" and run(["pgrep", "-qx", "xcodebuild"], 5)[0] == 0:
+                skipped.append("%s: a build is running (xcodebuild); run this line again after it" % i["id"])
+                continue
+            if k == "paths" and not i["paths"]:
                 continue
             if k == "paths":
                 if a.get("before"):
