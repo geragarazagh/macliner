@@ -128,21 +128,20 @@ Python), not another one.
    whatever its size: one copy of it stays; only a remembered «no» holds it.)
    A download changed since the plan stays too. No answer, or «no», means nothing.
 
-   «Yes, but not X»: an X with an id of its own is left out of `--only`. Where X
-   is one of the files or folders inside a line (Homebrew's and the simulators' lines go
-   whole or not at all: say so and ask again), first
-   `/usr/bin/python3 SCRIPT remember --protect 'PATH OF X'` (every PATH in full:
-   `SCRIPT list ID`), then `apply` with the line's id. The rest goes and X stays;
-   the «failed» line that names it is right then, and so is the line in the
-   next plan. Tell the person that X is protected until its path is taken out of
-   `~/.config/macliner/answers.json`.
+   «Yes, but not X»: leave X's own id out of `--only`, and where X is a file or
+   a folder add `--keep 'PATH'` with its full path (`SCRIPT list ID` prints them):
+   another line may hold it too. The rest goes and X stays, in this run only; the
+   next plan asks again. The output's line that X was not deleted is right then.
+   Homebrew's and the simulators' lines and the updates go whole or not at all:
+   say so and ask again. When `--keep` answers «no such path»,
+   nothing was done: correct the path.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
    apps write new ones): those lines count as done when their size fell. If
    another line is still there, look at the «failed» lines of
    the apply output, fix what can be fixed (an app that was open: ask the
    person to quit it, then apply that id again), and name what stays. What was
-   left because it changed since the plan needs a new yes.
+   left because it changed since the plan, or as the last copy of a duplicate, needs a new yes.
 7. Report in a few lines: space freed (the sum of the apply outputs, in GB),
    what was updated, problems found, what is left and why, and one line with
    the settings as facts (for example «Settings left as macOS has them:
@@ -205,7 +204,10 @@ the line names.
 
 ## Remembering answers
 
-If the person wants the same answers next time, offer to keep them:
+A plain «no» holds for this run only, however often it was said before: save nothing
+and ask again next time. An answer is kept only on clear words: `--yes` for «always»,
+`--no` for a line and `--protect` for a path on «never», «don't touch it», «keep it
+for good»:
 
 ```
 /usr/bin/python3 SCRIPT remember --yes ID ... --no ID ... --protect PATH ...

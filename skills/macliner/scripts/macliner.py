@@ -5,6 +5,7 @@
                                         out of date, what is wrong, what is never touched; saves the plan
   macliner.py apply [FILE]              does every «auto» line of the saved plan
   macliner.py apply [FILE] --only ID …  does only the named lines («ask», «update», «setting» or «auto»)
+  macliner.py apply … --keep PATH …     leaves these files or folders in this one run, whatever line holds them
   macliner.py list ID … [--json FILE]   every path behind the named lines of the saved plan
   macliner.py remember --yes ID … --no ID … --protect PATH …
                                         keeps standing answers in ~/.config/macliner/answers.json
@@ -275,7 +276,8 @@ def digest(p, head=None):
 
 def clean(text):
     """A file name can hold line breaks and control characters; printed raw they could pass for lines of the plan."""
-    return "".join(c if c.isprintable() else "?" for c in text)
+    # The narrow space macOS writes before AM and PM in the names of screenshots stays, or the printed path would lead nowhere.
+    return "".join(c if c.isprintable() or unicodedata.category(c) == "Zs" else "?" for c in text)
 
 
 def size_of(path, limit=60):
@@ -543,7 +545,8 @@ def downloads():
             last = newest(p)
         except OSError:
             continue
-        if re.search(r"\.(download|crdownload|part|partial|opdownload)$", n):
+        # a folder only as Safari makes it, with this file in it: any other «X.part» is the person's own
+        if re.search(r"\.(download|crdownload|part|partial|opdownload)$", n) and (not os.path.isdir(p) or os.path.isfile(p + "/Info.plist")):
             if now - last > 86400:
                 partial.append(p)
         elif re.search(r"\.(dmg|pkg|mpkg|iso|xip)$", n, re.I):
@@ -939,12 +942,15 @@ def security():
     chk("sec-autologin", rd(lw, "autoLoginUser") is None, "No automatic login",
         "Automatic login is ON: the Mac opens without a password")
     chk("sec-guest", rd(lw, "GuestEnabled") != "1", "Guest user off", "Guest user is ON")
-    m = re.search(r"screenLock delay is (.*)", run(["sysadminctl", "-screenLock", "status"], 10)[1])
+    out = run(["sysadminctl", "-screenLock", "status"], 10)[1]
+    m = re.search(r"screenLock delay is (.*)", out)
     if m:
         d = m.group(1).strip()
         n = re.match(r"(\d+) seconds", d)
         t = "Password after sleep or screen saver: " + d
         chk("sec-lock", d == "immediate" or bool(n and int(n.group(1)) <= 300), t, t)
+    else:
+        add("sec-lock", "warn", "Password after sleep or screen saver: " + ("OFF" if "is off" in out else "not known, macOS gave no answer"))
     out = run(["profiles", "status", "-type", "enrollment"], 15)[1]
     if "MDM enrollment: Yes" in out:
         add("sec-mdm", "report", "The Mac is managed by an organisation (MDM): its settings may be set by them")
@@ -1232,7 +1238,9 @@ def every_dup(ids, plan, classes=("ask",)):
     return [y for x in ids for y in (dups if x == "dup:*" and dups else [x])]
 
 
-def apply(path, only):
+def apply(path, only, keep=()):
+    # As good as protected, for this run alone: a «no» of today is not one for ever.
+    OWN.update(norm(f(k)) for k in keep for f in (os.path.abspath, os.path.realpath))
     plan = read_plan(path)
     if plan is None:
         return 2
@@ -1256,16 +1264,18 @@ def apply(path, only):
     begun = plan.get("begun") or time.mktime(time.strptime(plan["date"], "%Y-%m-%d %H:%M")) - plan["seconds"]
     # Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
     still = ("dl-partial", "dl-old", "dl-installers")
+    going = [p.rstrip("/") + "/" for i in chosen if (i.get("action") or {}).get("kind") == "paths" for p in i["paths"]]
 
     def last_copy(p):
-        """True when P is, or holds, the only copy left of what the plan lists as a duplicate."""
+        """True when P is, or holds, the only copy left of what the plan lists as a duplicate, or the one it said would stay while the rest go."""
         for id, copies in dups:
             mine = [c for c in copies if c == p or c.startswith(p.rstrip("/") + "/")]
             # A folder that holds every copy goes on its own yes, or it could never go; with a yes to the duplicate too, or a
             # copy gone since the plan, one was to stay.
             if len(mine) == len(copies) and id not in only and all(os.path.lexists(c) for c in mine):
                 continue
-            if any(os.path.lexists(c) for c in mine) and not any(os.path.lexists(c) for c in copies if c not in mine):
+            rest = [c for c in copies if c not in mine and os.path.lexists(c)]
+            if any(os.path.lexists(c) for c in mine) and (not rest or copies[0] in mine and all((c + "/").startswith(tuple(going)) for c in rest)):
                 return True
         return False
 
@@ -1333,7 +1343,9 @@ def apply(path, only):
                             left += 1
                             continue
                         if not a.get("stays") and last_copy(p):
-                            raise OSError("the last copy of a duplicate, not deleted: %s (plan again to decide on it)" % short(p))
+                            skipped.append("%s: left, the last copy of a duplicate; it goes only on a yes of its own, asked after a new plan" % short(p))
+                            left += 1
+                            continue
                         delete(p)
                     except OSError as e:
                         errs.append(str(e))
@@ -1434,7 +1446,7 @@ def apply(path, only):
                     except OSError as e:
                         errs.append(str(e))
                 if errs:
-                    raise RuntimeError("the app went; of its data: " + "; ".join(errs[:3]))
+                    raise RuntimeError("the app went; of its data: " + "; ".join(errs))
             else:
                 raise RuntimeError("unknown action " + k)
             done.append(i["id"])
@@ -1545,8 +1557,17 @@ def main(argv):
                 return 64
             at = rest.index("--json")
             rest[at:at + 2] = []
-        only = rest[rest.index("--only") + 1:] if "--only" in rest else []
-        rest = rest[:rest.index("--only")] if "--only" in rest else rest
+        got, key, plain = {"--only": [], "--keep": []}, None, []
+        for x in rest:
+            if x in got:
+                key = x
+            else:
+                (got[key] if key else plain).append(x)
+        only, keep, rest = got["--only"], [os.path.abspath(os.path.expanduser(x)) for x in got["--keep"]], plain
+        lost = [x for x in keep if not os.path.lexists(x)]
+        if lost or "--keep" in argv and not keep:
+            print("--keep: " + ("no such path, nothing done: " + ", ".join(lost) if lost else "needs the paths to leave"), file=sys.stderr)
+            return 64
         if "--only" in argv and not only:
             print("--only needs the ids of the lines to do", file=sys.stderr)
             return 64
@@ -1556,14 +1577,14 @@ def main(argv):
         if len(rest) + bool(file) > 1:
             print("one plan at a time: " + " ".join(([file] if file else []) + rest), file=sys.stderr)
             return 64
-        return apply(os.path.abspath(file or rest[0]) if file or rest else DEFAULT_PLAN, only)
+        return apply(os.path.abspath(file or rest[0]) if file or rest else DEFAULT_PLAN, only, keep)
     if argv[0] == "list":
         f = arg(argv, "--json")
         ids = [x for x in argv[1:] if x not in ("--json", f)]
         return list_lines(os.path.abspath(f or DEFAULT_PLAN), ids)
     if argv[0] == "remember":
         return remember(argv[1:])
-    print("usage: macliner.py plan [--json FILE] | apply [FILE] [--only ID ...] | list ID ... | remember ... (--help)", file=sys.stderr)
+    print("usage: macliner.py plan [--json FILE] | apply [FILE] [--only ID ...] [--keep PATH ...] | list ID ... | remember ... (--help)", file=sys.stderr)
     return 64
 
 
