@@ -120,7 +120,8 @@ Python), not another one.
    Write the ids without the square brackets, each in single quotes, because
    some hold spaces (updates can take long: run them in the background or with
    a longer time limit): `--only 'app:Video Tool.app' 'dup:3f2a9c01be'`.
-   «All duplicates» is `'dup:*'`; «yes to everything» means every
+   «All duplicates» is `'dup:*'`: where the plan says «more duplicates, not
+   shown», run `SCRIPT list 'dup:*'` first and offer the names with the question; «yes to everything» means every
    id of step 4. No answer, or «no», means nothing.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
@@ -234,7 +235,8 @@ do the same run by hand, read-only first:
    developer caches, caches over 1 GB, apps.
 3. Delete only the exact paths of the plan, each with `rm -rf 'PATH'` written
    out in full in single quotes (an apostrophe inside is written `'\''`),
-   never with a variable or a wildcard, never a path with a line break or
+   never with a variable or a wildcard, never `~/Downloads`,
+   `~/Library` or another whole folder of macOS itself, never a path with a line break or
    other control character in its name, never inside the «Never
    touched» list above. Quit an app before deleting its cache.
 4. Measure free space again and report the difference.

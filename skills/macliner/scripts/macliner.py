@@ -291,7 +291,9 @@ def add(id, cls, title, size=None, paths=(), action=None, why="", detail=()):
     id = re.sub(r"[^\w .,:/~+@%#()\[\]=-]", "_", id)  # ids are typed into a shell in single quotes
     if id != raw:  # «Bob's» and «Bob!s» must not share one standing answer
         id += "~" + hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:4]
-    said = lambda key: bool({id, raw, re.sub("=.*", "", id)} & set(ANS.get(key, [])))
+    # Until 0.2.4 a large cache was known by its last folder's name: a «no» given then still holds, a «yes» is asked again.
+    former = {"bigcache:" + os.path.basename(raw)} if raw.startswith("bigcache:") else set()
+    said = lambda key: bool(({id, raw, re.sub("=.*", "", id)} | (former if key == "no" else set())) & set(ANS.get(key, [])))
     title, detail = clean(title), [clean(d) for d in detail]
     if cls in ("auto", "ask", "setting") and said("no"):
         cls, title, action = "keep", title + " (left: standing answer)", None
@@ -1029,8 +1031,9 @@ def print_plan(plan):
             if i["why"] and cls in ("ask", "setting"):
                 out.append(" " * 13 + "(" + i["why"] + ")")
         if more:
-            out.append("  %9s  and %d more duplicates   [dup:*] is every duplicate, these and those above (all: macliner.py list 'dup:*')"
-                       % (human(sum(i["size"] or 0 for i in more)), len(more)))
+            out.append("  %9s  and %d more duplicates, not shown here: macliner.py list 'dup:*' names every file%s"
+                       % (human(sum(i["size"] or 0 for i in more)), len(more),
+                          "   [dup:*] is all of them and those above" if cls == "ask" else ""))
     for n in plan["notes"]:
         out.append("\nNote: " + n)
     out.append("\nPlan saved: " + plan["file"])
@@ -1136,9 +1139,9 @@ def sudo_ok():
     return run(["sudo", "-n", "true"], 10)[0] == 0
 
 
-def every_dup(ids, plan):
+def every_dup(ids, plan, classes=("ask",)):
     """«dup:*» is every duplicate of the plan; no other line can be named by a pattern."""
-    dups = [i["id"] for i in plan["items"] if i["id"].startswith("dup:") and i["cls"] == "ask"]
+    dups = [i["id"] for i in plan["items"] if i["id"].startswith("dup:") and i["cls"] in classes]
     return [y for x in ids for y in (dups if x == "dup:*" and dups else [x])]
 
 
@@ -1230,7 +1233,7 @@ def apply(path, only):
                     apps = re.findall(r'([^/"]+)\.app\b', info)
                     quits = re.findall(r'"([\w-]+(?:\.[\w-]+)+)"', " ".join(re.findall(r'"quit":\s*(\[[^\]]*\]|"[^"]*")', info)))
                     if any(x.lower() in open_names for x in apps) or any(x.lower() in open_ids for x in quits) \
-                            or not apps and token.replace("-", " ") in open_names:
+                            or token.replace("-", " ") in open_names:
                         held.append(token)
                 rc, out = run(["brew", "upgrade", "--formula"], 4 * 3600)
                 if rc:
@@ -1323,7 +1326,7 @@ def list_lines(path, ids):
     plan = read_plan(path)
     if plan is None:
         return 2
-    ids = every_dup(ids, plan)
+    ids = every_dup(ids, plan, ("ask", "auto", "keep"))
     for i in plan["items"]:
         if i["id"] in ids:
             print("[%s] %s" % (i["id"], i["title"]))
@@ -1350,8 +1353,11 @@ def remember(argv):
             if key == "yes" and v.startswith(ASK_EACH_TIME + ("set:",)):
                 print("%s is asked each time, nothing saved: what it holds is different every time" % v, file=sys.stderr)
                 return 2
+            if key != "protect" and "*" in v:
+                print("%s: an answer is kept for one line, by its whole id; nothing saved" % v, file=sys.stderr)
+                return 2
             if key == "no" and v.startswith("upd-"):
-                print("%s: an update is only done when it is asked for, so there is nothing to keep" % v, file=sys.stderr)
+                print("%s: an update is only done when it is asked for, nothing saved" % v, file=sys.stderr)
                 return 2
             new += 1
             lst = a.setdefault(key, [])
