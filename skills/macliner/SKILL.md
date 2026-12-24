@@ -124,7 +124,9 @@ Python), not another one.
    «All duplicates» is `'dup:*'`; «yes to everything» means every
    id of step 4. A large file or an app's data that has its own line and got no
    yes stays, also when it lies in a group that did, and the folder around it
-   with it: the output names both. So does a download changed since the plan. No answer, or «no», means nothing.
+   with it: the output names both. (A duplicate goes with its own line's yes,
+   whatever its size: one copy of it stays; only a remembered «no» holds it.)
+   A download changed since the plan stays too. No answer, or «no», means nothing.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
    apps write new ones): those lines count as done when their size fell. If
@@ -200,7 +202,8 @@ If the person wants the same answers next time, offer to keep them:
 ```
 
 `--yes` choices and updates are then done without asking, `--no` lines
-(choices and settings, not updates) are left, and `--protect` paths are never deleted. Settings cannot be given a
+(choices and settings; for an update `--no upd-brew` only takes a standing
+yes back) are left, and `--protect` paths are never deleted. Settings cannot be given a
 standing yes, nor can lines whose content is new every time (Downloads,
 fresh Trash, files over 1 GB, unused apps and packages, simulators, data of removed apps). The file is
 `~/.config/macliner/answers.json`; say where it is. Ids of caches and duplicates

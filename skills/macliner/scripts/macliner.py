@@ -219,18 +219,22 @@ def newest(path, limit=20):
     return t
 
 
-def written(path):
-    """When a file, or any file in a folder, was last written: opening, moving or deleting one does not count."""
+def changed(path, since):
+    """Written to since then, or something put into it: opening a file and deleting one from a folder do not count."""
+    now = time.time()
+    fresh = lambda t: since < t <= now  # a date in the future says nothing
     if os.path.islink(path) or not os.path.isdir(path):
-        return os.lstat(path).st_mtime
-    t = 0
+        return fresh(os.lstat(path).st_mtime)
     for root, _, files in os.walk(path):
         for n in files:
             try:
-                t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
+                st = os.lstat(os.path.join(root, n))
+                # a file moved in brings its old date: its own record and its folder's list are new then
+                if n != ".DS_Store" and (fresh(st.st_mtime) or fresh(st.st_ctime) and fresh(os.lstat(root).st_mtime)):
+                    return True
             except OSError:
                 pass
-    return t
+    return False
 
 
 def digest(p, head=None):
@@ -421,12 +425,12 @@ def caches():
     dev = [(p, s) for p, s in dev if not holds(p)]
     for p in [H("Library/Caches/pypoetry/cache"), H("Library/Caches/pypoetry/artifacts")] + [H(x) for x in PACKAGE_CACHES]:
         if os.path.isdir(p) and not protected(p):
-            dev.append((p, size_of(p, 60) or 0))
-    dev = [(p, s) for p, s in dev if s > 1e6]
+            dev.append((p, size_of(p, 60)))  # None: too much to count in time, so surely large
+    dev = [(p, s) for p, s in dev if s is None or s > 1e6]
     if dev:
-        add("dev-caches", "ask", "Package caches of developer tools: " + n_(len(dev), "folder"), sum(s for _, s in dev),
+        add("dev-caches", "ask", "Package caches of developer tools: " + n_(len(dev), "folder"), sum(s or 0 for _, s in dev),
             [p for p, _ in dev], {"kind": "paths"}, "safe to delete, but the next build downloads them again",
-            ["%s  %s" % (human(s), short(p)) for p, s in sorted(dev, key=lambda x: -x[1])])
+            ["%s  %s" % (human(s), short(p)) for p, s in sorted(dev, key=lambda x: -(x[1] or 1e15))])
 
 
 def logs():
@@ -1149,7 +1153,7 @@ def make_plan(path):
             seen[i["id"]] = 1
     plan = dict(mac=this_mac(), date=time.strftime("%Y-%m-%d %H:%M"), host=socket.gethostname(),
                 macos=run(["sw_vers", "-productVersion"], 5)[1].strip(), free=free_bytes(),
-                seconds=int(time.time() - T0), notes=NOTES, items=ITEMS, file=path, fda=FDA)
+                begun=T0, seconds=int(time.time() - T0), notes=NOTES, items=ITEMS, file=path, fda=FDA)
     save(path, plan)
     print(print_plan(plan))
     return 0
@@ -1206,9 +1210,9 @@ def apply(path, only):
     dups = [[i["action"]["stays"]] + i["paths"] for i in plan["items"] if (i.get("action") or {}).get("stays")]
     told = 0
 
-    begun = time.mktime(time.strptime(plan["date"], "%Y-%m-%d %H:%M")) - plan.get("seconds", 0)
+    begun = plan.get("begun") or time.mktime(time.strptime(plan["date"], "%Y-%m-%d %H:%M")) - plan["seconds"]
     # Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
-    still = ("dl-partial", "dl-old", "large:")
+    still = ("dl-partial", "dl-old", "dl-installers")
 
     def last_copy(p):
         """True when P is, or holds, the only copy left of what the plan lists as a duplicate."""
@@ -1258,7 +1262,7 @@ def apply(path, only):
                 if a.get("before"):
                     run(a["before"], 10)
                     time.sleep(1)
-                errs = []
+                errs, left = [], 0
                 if a.get("stays") and (not os.path.isfile(a["stays"]) or digest(a["stays"]) != a["sha256"]):
                     raise RuntimeError("the copy that was to stay is gone or changed; nothing deleted")
                 for p in i["paths"]:
@@ -1272,8 +1276,9 @@ def apply(path, only):
                             continue
                         if a.get("stays") and digest(p) != a["sha256"]:
                             raise OSError("changed since the plan, not deleted: " + short(p))
-                        if i["id"].startswith(still) and begun < written(p) <= time.time():
+                        if i["id"].startswith(still) and changed(p, begun):
                             skipped.append("%s: left, it has changed since the plan" % short(p))
+                            left += 1
                             continue
                         if not a.get("stays") and last_copy(p):
                             raise OSError("the last copy of a duplicate, not deleted: %s (plan again to decide on it)" % short(p))
@@ -1284,6 +1289,8 @@ def apply(path, only):
                     run(a["then"], 10)
                 if errs:
                     raise RuntimeError("; ".join(errs[:3]) + (" (+%d more)" % (len(errs) - 3) if len(errs) > 3 else ""))
+                if left == len(i["paths"]):
+                    continue  # nothing went, so it is not «done»
             elif k == "brew":
                 for cmd in a["cmds"]:
                     rc, out = run(cmd, 900)
@@ -1411,7 +1418,7 @@ def list_lines(path, ids):
 
 def remember(argv):
     a = load_answers()
-    key, new = None, 0
+    key, new, needless = None, 0, 0
     for x in argv:
         if x in ("--yes", "--no", "--protect"):
             key = x[2:]
@@ -1427,8 +1434,9 @@ def remember(argv):
                 print("%s: an answer is kept for one line, by its whole id; nothing saved" % v, file=sys.stderr)
                 return 2
             if key == "no" and v.startswith("upd-") and v not in a.get("yes", []):  # else it takes the yes back, below
-                print("%s: an update is only done when it is asked for, nothing saved" % v, file=sys.stderr)
-                return 2
+                print("%s: an update is only done when it is asked for, there is no standing yes to take back" % v, file=sys.stderr)
+                needless += 1
+                continue
             new += 1
             lst = a.setdefault(key, [])
             if v not in lst and not (key == "no" and v.startswith("upd-")):
@@ -1440,6 +1448,8 @@ def remember(argv):
         else:
             print("usage: macliner.py remember --yes ID ... --no ID ... --protect PATH ...", file=sys.stderr)
             return 64
+    if needless and not new:
+        return 2
     if not new:
         print("usage: macliner.py remember --yes ID ... --no ID ... --protect PATH ...", file=sys.stderr)
         return 64

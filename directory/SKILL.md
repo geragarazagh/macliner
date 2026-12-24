@@ -118,3 +118,4 @@ commands that need an administrator, if any. No list of every folder.
   space before and after is the true measure.
 - Cleaner tools have deleted what people needed, such as an AI assistant's saved
   memory in the home folder and browsers that test tools keep in
+  `~/Library/Caches`. When a folder's name does not say what it is, ask.
