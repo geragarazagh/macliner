@@ -28,10 +28,13 @@ person's Mac (`uname -s` must print `Darwin`), say so in one sentence and stop.
   administrator is shown as a command for the person to paste into Terminal.
 - Never download, install or update anything and never change a setting. Name
   what is out of date and where the person updates it.
-- Never delete `~/Downloads`, `~/Library` or any other whole folder of macOS
-  itself, only what lies in them. An old folder in Downloads can hold a newer
-  file: `find 'PATH' -mtime -90 | head -3` must print nothing before it is
-  called old.
+- Never delete `~/Downloads`, `~/Library`, `~/Library/Caches`, `~/Library/Logs`
+  or any other whole folder of macOS itself, only single items in them. An old
+  folder in Downloads can hold a newer file:
+  `find 'PATH' -mtime -90 | head -3` must print nothing, and no
+  error, before it is called old.
+- A yes to one line does not cover a file that has a line of its own without a
+  yes: a film over 1 GB in an old folder keeps that folder.
 - Never delete inside: Desktop, Documents, iCloud Drive and other cloud folders,
   the Photos, Music, TV, iMovie and Final Cut libraries, Mail, Messages,
   keychains, iPhone backups, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.local`, the
@@ -115,4 +118,3 @@ commands that need an administrator, if any. No list of every folder.
   space before and after is the true measure.
 - Cleaner tools have deleted what people needed, such as an AI assistant's saved
   memory in the home folder and browsers that test tools keep in
-  `~/Library/Caches`. When a folder's name does not say what it is, ask.

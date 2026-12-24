@@ -53,7 +53,7 @@ Python), not another one.
    Do not run `/usr/bin/python3` before this check: on a Mac without the
    command line tools it opens that installer window by itself.
 2. Make the plan (it changes nothing; 30 seconds to 3 minutes, on a big disk
-   up to 15: run it in the background or with that time limit):
+   up to half an hour: run it in the background and wait for its end):
 
    ```
    /usr/bin/python3 SCRIPT plan
@@ -123,7 +123,8 @@ Python), not another one.
    a longer time limit): `--only 'app:Video Tool.app' 'dup:3f2a9c01be'`.
    «All duplicates» is `'dup:*'`; «yes to everything» means every
    id of step 4. A large file or an app's data that has its own line and got no
-   yes stays, also when it lies in a group that did: the output names it. No answer, or «no», means nothing.
+   yes stays, also when it lies in a group that did, and the folder around it
+   with it: the output names both. So does a download changed since the plan. No answer, or «no», means nothing.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
    apps write new ones): those lines count as done when their size fell. If
@@ -235,11 +236,13 @@ do the same run by hand, read-only first:
    `~/Library/Logs`, Homebrew's cleanup; then one by one the Trash, Downloads,
    developer caches, caches over 1 GB, apps. An old folder in Downloads can
    hold a newer file: `find 'PATH' -mtime -90 | head -3` must print nothing
-   before it is called old.
+   before it is called old, and no error either. A line with a yes does not
+   cover a file that has a line of its own without one: a film over 1 GB in an
+   old folder keeps that folder.
 3. Delete only the exact paths of the plan, each with `rm -rf 'PATH'` written
    out in full in single quotes (an apostrophe inside is written `'\''`),
    never with a variable or a wildcard, never `~/Downloads`,
-   `~/Library` or another whole folder of macOS itself, never a path with a line break or
+   `~/Library`, `~/Library/Caches`, `~/Library/Logs` or another whole folder of macOS itself, never a path with a line break or
    other control character in its name, never inside the «Never
    touched» list above. Quit an app before deleting its cache.
 4. Measure free space again and report the difference.

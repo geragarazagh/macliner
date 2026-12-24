@@ -82,6 +82,7 @@ UNPROTECTED = ["/Volumes/*/.Trashes/%d/*" % os.getuid()]
 # build downloads everything again, so they are a choice, not a sweep.
 DEV_CACHES = {"pip", "Yarn", "go-build", "CocoaPods", "org.carthage.CarthageKit", "node-gyp", "pnpm",
               "deno", "bun", "composer", "uv", "Homebrew"}
+PACKAGE_CACHES = (".npm/_cacache", ".cache/uv", ".gradle/caches", ".cargo/registry/cache")
 # Apple's own caches without a com.apple. prefix: system services manage them (sync state, maps, wallet).
 APPLE_CACHE_NAMES = {"CloudKit", "GeoServices", "PassKit", "FamilyCircle", "Animoji", "AppleMediaServices",
                      "SiriTTS", "Metadata", "CrashReporter"}
@@ -215,6 +216,20 @@ def newest(path, limit=20):
                     t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
                 except OSError:
                     pass
+    return t
+
+
+def written(path):
+    """When a file, or any file in a folder, was last written: opening, moving or deleting one does not count."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        return os.lstat(path).st_mtime
+    t = 0
+    for root, _, files in os.walk(path):
+        for n in files:
+            try:
+                t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
+            except OSError:
+                pass
     return t
 
 
@@ -404,7 +419,7 @@ def caches():
             "a cache this large may hold something slow to get back (offline media, downloaded models)")
     dev = [(p, size_of(p, 60) or 0) for p in dev if p != H("Library/Caches/Homebrew")]
     dev = [(p, s) for p, s in dev if not holds(p)]
-    for p in (H("Library/Caches/pypoetry/cache"), H("Library/Caches/pypoetry/artifacts"), H(".npm/_cacache"), H(".cache/uv"), H(".gradle/caches"), H(".cargo/registry/cache")):
+    for p in [H("Library/Caches/pypoetry/cache"), H("Library/Caches/pypoetry/artifacts")] + [H(x) for x in PACKAGE_CACHES]:
         if os.path.isdir(p) and not protected(p):
             dev.append((p, size_of(p, 60) or 0))
     dev = [(p, s) for p, s in dev if s > 1e6]
@@ -605,6 +620,7 @@ def developer():
 
 def large_files():
     prune = [H("Library"), H(".Trash")] + [g for g in PROTECTED if g.startswith(HOME + "/")]
+    prune += [H(x) for x in PACKAGE_CACHES]  # they have their own line, [dev-caches]
     if not FDA:
         prune += [H("Downloads")]
     expr = []
@@ -706,8 +722,10 @@ APPS, TWICE = installed()
 
 
 def indexed():
-    """False while Spotlight builds its index anew: every app would seem removed or never opened."""
-    return bool(run(["mdfind", "kMDItemCFBundleIdentifier == 'com.apple.Safari'"], 30)[1].strip())
+    """False when Spotlight does not know even Safari (a new index, switched off, no answer): every app would seem
+    removed or never opened."""
+    rc, out = run(["mdfind", "kMDItemCFBundleIdentifier == 'com.apple.Safari'"], 30)
+    return rc == 0 and any(x.startswith("/") and x.endswith(".app") for x in out.splitlines())  # not an error text
 
 
 def app_data(bid, name):
@@ -732,7 +750,8 @@ def orphans():
     """Data in ~/Library named after an app id whose vendor has no app installed any more."""
     if not indexed():
         UNFINISHED.update(("orphans", "unused_apps"))
-        NOTES.append("Spotlight is still indexing: data of removed apps and unused apps were not looked for")
+        NOTES.append("Spotlight does not know the apps (still indexing, switched off or no answer): data of removed apps and "
+                     "unused apps were not looked for")
         return
     vendors = {".".join(i.split(".")[:2]) for i in APPS}
     roots = ["Application Support", "HTTPStorages", "WebKit", "Saved Application State", "Preferences"]  # Caches: swept
@@ -1187,6 +1206,10 @@ def apply(path, only):
     dups = [[i["action"]["stays"]] + i["paths"] for i in plan["items"] if (i.get("action") or {}).get("stays")]
     told = 0
 
+    begun = time.mktime(time.strptime(plan["date"], "%Y-%m-%d %H:%M")) - plan.get("seconds", 0)
+    # Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
+    still = ("dl-partial", "dl-old", "large:")
+
     def last_copy(p):
         """True when P is, or holds, the only copy left of what the plan lists as a duplicate."""
         for copies in dups:
@@ -1198,17 +1221,20 @@ def apply(path, only):
     # A file or an app's data with a line of its own and no yes to it (or a standing no) is not taken by a group's line:
     # a film may stand among the old downloads too.
     single = ("large:", "orphan:")
-    own = [(i["id"], p.rstrip("/") + "/") for i in plan["items"] if i["id"].startswith(single) and i["cls"] in ("ask", "keep")
-           and i["id"] not in only for p in i["paths"]]
+    own = [(i, p.rstrip("/") + "/") for i in plan["items"] if i["id"].startswith(single) and i["cls"] in ("ask", "keep")
+           and i["id"] not in only for p in i["paths"] if os.path.lexists(p)]  # gone: answered in an earlier «apply»
     for i in chosen:
-        if (i.get("action") or {}).get("kind") != "paths" or i["id"].startswith(single + ("dup:",)):
+        a = i.get("action") or {}
+        if a.get("kind") != "paths" or i["id"].startswith(single):
             continue
+        # A yes to a duplicate names the very file, and a cache comes back: there only a standing «no» counts.
+        named = a.get("caches") or a.get("stays")
         for p in list(i["paths"]):
             q = p.rstrip("/") + "/"
-            by = next((x for x, o in own if q.startswith(o) or o.startswith(q)), None)
+            by = next((x["id"] for x, o in own if (x["cls"] == "keep" or not named) and (q.startswith(o) or o.startswith(q))), None)
             if by:
                 i["paths"].remove(p)
-                skipped.append("%s: left, it has a line of its own without a yes: %s" % (short(p), by))
+                skipped.append("%s: left, %s has a line of its own without a yes" % (short(p), by))
 
     for i in chosen:
         for f in failed[told:]:  # said as it happens: a run cut off in the middle must leave a trace
@@ -1246,6 +1272,9 @@ def apply(path, only):
                             continue
                         if a.get("stays") and digest(p) != a["sha256"]:
                             raise OSError("changed since the plan, not deleted: " + short(p))
+                        if i["id"].startswith(still) and begun < written(p) <= time.time():
+                            skipped.append("%s: left, it has changed since the plan" % short(p))
+                            continue
                         if not a.get("stays") and last_copy(p):
                             raise OSError("the last copy of a duplicate, not deleted: %s (plan again to decide on it)" % short(p))
                         delete(p)
@@ -1367,7 +1396,7 @@ def list_lines(path, ids):
     plan = read_plan(path)
     if plan is None:
         return 2
-    ids = every_dup(every_dup(ids, plan), plan, ("auto", "keep"))  # those to decide on; with none, the rest
+    ids = every_dup(ids, plan, ("ask", "auto", "keep"))  # each title says which have a standing answer
     for i in plan["items"]:
         if i["id"] in ids:
             print("[%s] %s" % (i["id"], i["title"]))
@@ -1397,12 +1426,12 @@ def remember(argv):
             if key != "protect" and "*" in v:
                 print("%s: an answer is kept for one line, by its whole id; nothing saved" % v, file=sys.stderr)
                 return 2
-            if key == "no" and v.startswith("upd-"):
+            if key == "no" and v.startswith("upd-") and v not in a.get("yes", []):  # else it takes the yes back, below
                 print("%s: an update is only done when it is asked for, nothing saved" % v, file=sys.stderr)
                 return 2
             new += 1
             lst = a.setdefault(key, [])
-            if v not in lst:
+            if v not in lst and not (key == "no" and v.startswith("upd-")):
                 lst.append(v)
             other = {"yes": "no", "no": "yes"}.get(key)
             for x in {v, former(v)} if other else ():
@@ -1441,16 +1470,25 @@ def main(argv):
         return make_plan(os.path.abspath(arg(argv, "--json") or DEFAULT_PLAN))
     if argv[0] == "apply":
         rest = argv[1:]
+        file = arg(rest, "--json")
+        if "--json" in rest:
+            if not file or file.startswith("--"):
+                print("--json needs the name of the plan", file=sys.stderr)
+                return 64
+            at = rest.index("--json")
+            rest[at:at + 2] = []
         only = rest[rest.index("--only") + 1:] if "--only" in rest else []
         rest = rest[:rest.index("--only")] if "--only" in rest else rest
-        rest = [x for x in rest if x != "--json"]
         if "--only" in argv and not only:
             print("--only needs the ids of the lines to do", file=sys.stderr)
             return 64
         if "--yes" in rest:
             print("use --only ID ... to name the lines to do", file=sys.stderr)
             return 64
-        return apply(os.path.abspath(rest[0]) if rest else DEFAULT_PLAN, only)
+        if len(rest) + bool(file) > 1:
+            print("one plan at a time: " + " ".join(([file] if file else []) + rest), file=sys.stderr)
+            return 64
+        return apply(os.path.abspath(file or rest[0]) if file or rest else DEFAULT_PLAN, only)
     if argv[0] == "list":
         f = arg(argv, "--json")
         ids = [x for x in argv[1:] if x not in ("--json", f)]
