@@ -1257,18 +1257,14 @@ def apply(path, only):
     # Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
     still = ("dl-partial", "dl-old", "dl-installers")
 
-    def all_in(paths):
-        """The duplicates whose every copy, all still there, lies in what a yes was given to, with no yes to the duplicate:
-        nobody was told that one of them stays."""
-        return [id for id, copies in dups if id not in only
-                and all(os.path.lexists(c) and any((c + "/").startswith(p.rstrip("/") + "/") for p in paths) for c in copies)]
-
-    def last_copy(p, free):
-        """True when P is, or holds, the only copy left of what the plan lists as a duplicate, but for those in FREE."""
+    def last_copy(p):
+        """True when P is, or holds, the only copy left of what the plan lists as a duplicate."""
         for id, copies in dups:
-            if id in free:
-                continue
             mine = [c for c in copies if c == p or c.startswith(p.rstrip("/") + "/")]
+            # A folder that holds every copy goes on its own yes, or it could never go; with a yes to the duplicate too, or a
+            # copy gone since the plan, one was to stay.
+            if len(mine) == len(copies) and id not in only and all(os.path.lexists(c) for c in mine):
+                continue
             if any(os.path.lexists(c) for c in mine) and not any(os.path.lexists(c) for c in copies if c not in mine):
                 return True
         return False
@@ -1317,7 +1313,7 @@ def apply(path, only):
                 if a.get("before"):
                     run(a["before"], 10)
                     time.sleep(1)
-                errs, left, free = [], 0, all_in(i["paths"])
+                errs, left = [], 0
                 if a.get("stays") and (not os.path.isfile(a["stays"]) or digest(a["stays"]) != a["sha256"]):
                     raise RuntimeError("the copy that was to stay is gone or changed; nothing deleted")
                 for p in i["paths"]:
@@ -1336,7 +1332,7 @@ def apply(path, only):
                             skipped.append("%s: left, it has changed since the plan" % short(p))
                             left += 1
                             continue
-                        if not a.get("stays") and last_copy(p, free):
+                        if not a.get("stays") and last_copy(p):
                             raise OSError("the last copy of a duplicate, not deleted: %s (plan again to decide on it)" % short(p))
                         delete(p)
                     except OSError as e:
@@ -1431,8 +1427,14 @@ def apply(path, only):
                     delete(app)
                 if os.path.lexists(app):
                     raise RuntimeError("the app is still there, so its data was left")
-                for p in i["paths"][1:]:
-                    delete(p)
+                errs = []
+                for p in i["paths"][1:]:  # one that must stay does not keep the rest: the next plan has no line for them
+                    try:
+                        delete(p)
+                    except OSError as e:
+                        errs.append(str(e))
+                if errs:
+                    raise RuntimeError("the app went; of its data: " + "; ".join(errs[:3]))
             else:
                 raise RuntimeError("unknown action " + k)
             done.append(i["id"])

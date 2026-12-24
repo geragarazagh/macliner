@@ -128,7 +128,9 @@ Python), not another one.
    whatever its size: one copy of it stays; only a remembered «no» holds it.)
    A download changed since the plan stays too. No answer, or «no», means nothing.
 
-   «Yes, but not X», where X is one of the things in a line: first
+   «Yes, but not X»: an X with an id of its own is left out of `--only`. Where X
+   is one of the files or folders inside a line (Homebrew's and the simulators' lines go
+   whole or not at all: say so and ask again), first
    `/usr/bin/python3 SCRIPT remember --protect 'PATH OF X'` (every PATH in full:
    `SCRIPT list ID`), then `apply` with the line's id. The rest goes and X stays;
    the «failed» line that names it is right then, and so is the line in the
