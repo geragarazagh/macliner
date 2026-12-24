@@ -102,7 +102,7 @@ Python), not another one.
    numbered line each, with its size and what it means, grouped (all
    duplicates as one line, all unused apps as one line with their names).
    Take the meaning from the line and its text in brackets. A long line shows
-   twelve names (a file over 1 GB in it always comes first, with its size: name it in the question) and how many more there are: say the number, and show the
+   twelve names (in the lines on Downloads a file over 1 GB comes first, with its size: name it in the question) and how many more there are: say the number, and show the
    rest when the person wants to see them (`SCRIPT list 'dl-old'`; duplicates the
    plan did not show, with the copy that stays: `SCRIPT list 'dup:*'`). For example:
    «3. Delete the app VideoTool (850 MB), not opened since March, with its
@@ -127,12 +127,20 @@ Python), not another one.
    with it: the output names both. (A duplicate goes with its own line's yes,
    whatever its size: one copy of it stays; only a remembered «no» holds it.)
    A download changed since the plan stays too. No answer, or «no», means nothing.
+
+   «Yes, but not X», where X is one of the things in a line: first
+   `/usr/bin/python3 SCRIPT remember --protect 'PATH OF X'` (every PATH in full:
+   `SCRIPT list ID`), then `apply` with the line's id. The rest goes and X stays;
+   the «failed» line that names it is right then, and so is the line in the
+   next plan. Tell the person that X is protected until its path is taken out of
+   `~/.config/macliner/answers.json`.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
    apps write new ones): those lines count as done when their size fell. If
    another line is still there, look at the «failed» lines of
    the apply output, fix what can be fixed (an app that was open: ask the
-   person to quit it, then apply that id again), and name what stays.
+   person to quit it, then apply that id again), and name what stays. What was
+   left because it changed since the plan needs a new yes.
 7. Report in a few lines: space freed (the sum of the apply outputs, in GB),
    what was updated, problems found, what is left and why, and one line with
    the settings as facts (for example «Settings left as macOS has them:

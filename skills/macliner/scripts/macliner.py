@@ -242,7 +242,15 @@ def changed(path, since):
     fresh = lambda t: since < t <= now  # a date in the future says nothing
     if os.path.islink(path) or not os.path.isdir(path):
         return fresh(os.lstat(path).st_mtime)
-    for root, _, files in os.walk(path):
+    for root, dirs, files in os.walk(path):
+        for n in dirs:
+            try:
+                st = os.lstat(os.path.join(root, n))
+                # a folder moved in whole: its record and its new parent's list are new, its own list is not
+                if fresh(st.st_ctime) and not fresh(st.st_mtime) and fresh(os.lstat(root).st_mtime):
+                    return True
+            except OSError:
+                pass
         for n in files:
             try:
                 st = os.lstat(os.path.join(root, n))
@@ -440,7 +448,7 @@ def caches():
         add("bigcache:" + short(p), "ask", "Large cache%s: %s" % (" (too many files to measure)" if s is None
             else "", short(p)), s, [p], {"kind": "paths", "caches": True},
             "a cache this large may hold something slow to get back (offline media, downloaded models)")
-    dev = [(p, size_of(p, 60) or 0) for p in dev if p != H("Library/Caches/Homebrew")]
+    dev = [(p, size_of(p, 60)) for p in dev if p != H("Library/Caches/Homebrew")]
     dev = [(p, s) for p, s in dev if not holds(p)]
     for p in [H("Library/Caches/pypoetry/cache"), H("Library/Caches/pypoetry/artifacts")] + [H(x) for x in PACKAGE_CACHES]:
         if os.path.isdir(p) and not protected(p):
@@ -1242,16 +1250,24 @@ def apply(path, only):
     need_admin = []
     open_ids, open_names = running_apps()
     free0 = free_bytes()
-    dups = [[i["action"]["stays"]] + i["paths"] for i in plan["items"] if (i.get("action") or {}).get("stays")]
+    dups = [(i["id"], [i["action"]["stays"]] + i["paths"]) for i in plan["items"] if (i.get("action") or {}).get("stays")]
     told = 0
 
     begun = plan.get("begun") or time.mktime(time.strptime(plan["date"], "%Y-%m-%d %H:%M")) - plan["seconds"]
     # Lines about files nobody has touched for long: one that has grown or was edited since is no longer what the yes was to.
     still = ("dl-partial", "dl-old", "dl-installers")
 
-    def last_copy(p):
-        """True when P is, or holds, the only copy left of what the plan lists as a duplicate."""
-        for copies in dups:
+    def all_in(paths):
+        """The duplicates whose every copy, all still there, lies in what a yes was given to, with no yes to the duplicate:
+        nobody was told that one of them stays."""
+        return [id for id, copies in dups if id not in only
+                and all(os.path.lexists(c) and any((c + "/").startswith(p.rstrip("/") + "/") for p in paths) for c in copies)]
+
+    def last_copy(p, free):
+        """True when P is, or holds, the only copy left of what the plan lists as a duplicate, but for those in FREE."""
+        for id, copies in dups:
+            if id in free:
+                continue
             mine = [c for c in copies if c == p or c.startswith(p.rstrip("/") + "/")]
             if any(os.path.lexists(c) for c in mine) and not any(os.path.lexists(c) for c in copies if c not in mine):
                 return True
@@ -1301,7 +1317,7 @@ def apply(path, only):
                 if a.get("before"):
                     run(a["before"], 10)
                     time.sleep(1)
-                errs, left = [], 0
+                errs, left, free = [], 0, all_in(i["paths"])
                 if a.get("stays") and (not os.path.isfile(a["stays"]) or digest(a["stays"]) != a["sha256"]):
                     raise RuntimeError("the copy that was to stay is gone or changed; nothing deleted")
                 for p in i["paths"]:
@@ -1312,6 +1328,7 @@ def apply(path, only):
                         vendor = short(p).split("/")[3] if short(p).startswith("~/Library/Caches/") else base
                         if a.get("caches") and (is_open(base, open_ids, open_names) or is_open(vendor, open_ids, open_names)):
                             skipped.append("%s: opened since the plan, its cache stays" % short(p))
+                            left += 1
                             continue
                         if a.get("stays") and digest(p) != a["sha256"]:
                             raise OSError("changed since the plan, not deleted: " + short(p))
@@ -1319,7 +1336,7 @@ def apply(path, only):
                             skipped.append("%s: left, it has changed since the plan" % short(p))
                             left += 1
                             continue
-                        if not a.get("stays") and last_copy(p):
+                        if not a.get("stays") and last_copy(p, free):
                             raise OSError("the last copy of a duplicate, not deleted: %s (plan again to decide on it)" % short(p))
                         delete(p)
                     except OSError as e:
