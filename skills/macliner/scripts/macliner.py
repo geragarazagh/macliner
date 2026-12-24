@@ -280,7 +280,8 @@ def short(p):
 
 
 # Lines whose content is new every time: yesterday's yes says nothing about today's files.
-ASK_EACH_TIME = ("dl-old", "dl-installers", "dl-partial", "brew-unused", "sim-unavailable", "trash-new", "xtrash-new:", "app:", "orphan:")
+ASK_EACH_TIME = ("dl-old", "dl-installers", "dl-partial", "brew-unused", "sim-unavailable", "trash-new", "xtrash-new:", "app:", "orphan:",
+                 "large:")
 
 
 def add(id, cls, title, size=None, paths=(), action=None, why="", detail=()):
@@ -386,7 +387,7 @@ def caches():
             ["%s  %s" % (human(s), short(p)) for p, s in sweep[:8]]
             + (["skipped, app open: " + ", ".join(sorted(set(skipped)))] if skipped else []))
     for p, s in big:
-        add("bigcache:" + os.path.basename(p), "ask", "Large cache%s: %s" % (" (too many files to measure)" if s is None
+        add("bigcache:" + short(p), "ask", "Large cache%s: %s" % (" (too many files to measure)" if s is None
             else "", short(p)), s, [p], {"kind": "paths", "caches": True},
             "a cache this large may hold something slow to get back (offline media, downloaded models)")
     dev = [(p, size_of(p, 60) or 0) for p in dev if p != H("Library/Caches/Homebrew")]
@@ -1013,6 +1014,10 @@ def print_plan(plan):
         if not items:
             continue
         total = sum(i["size"] or 0 for i in items)
+        # Thousands of duplicates would push the rest out of what an assistant can read: the largest are printed.
+        dups = [i for i in items if i["id"].startswith("dup:")]
+        more = dups[20:] if len(dups) > 25 else []
+        items = [i for i in items if i not in more] if more else items
         out.append("\n== %s%s" % (title, "  (%s)" % human(total) if cls in ("auto", "ask") and total else ""))
         for i in items:
             sz = "%9s  " % human(i["size"]) if i["size"] else " " * 11
@@ -1023,6 +1028,9 @@ def print_plan(plan):
                 out.append(" " * 13 + "- ... %d more (all: macliner.py list '%s')" % (len(i["detail"]) - 12, i["id"]))
             if i["why"] and cls in ("ask", "setting"):
                 out.append(" " * 13 + "(" + i["why"] + ")")
+        if more:
+            out.append("  %9s  and %d more duplicates   [dup:*] is every duplicate, these and those above (all: macliner.py list 'dup:*')"
+                       % (human(sum(i["size"] or 0 for i in more)), len(more)))
     for n in plan["notes"]:
         out.append("\nNote: " + n)
     out.append("\nPlan saved: " + plan["file"])
@@ -1075,6 +1083,8 @@ def make_plan(path):
                duplicates, orphans, unused_apps, updates, security, hardware, kept_back, keep_list):
         t = time.time()
         n = len(ITEMS)
+        if fn in (homebrew, large_files, duplicates, updates):  # the steps that can take minutes: silence looks like a hang
+            print("reading: " + fn.__name__.replace("_", " ") + " ...", file=sys.stderr, flush=True)
         try:
             fn()
         except Exception as e:  # one broken step must not hide the rest of the plan
@@ -1126,11 +1136,18 @@ def sudo_ok():
     return run(["sudo", "-n", "true"], 10)[0] == 0
 
 
+def every_dup(ids, plan):
+    """«dup:*» is every duplicate of the plan; no other line can be named by a pattern."""
+    dups = [i["id"] for i in plan["items"] if i["id"].startswith("dup:") and i["cls"] == "ask"]
+    return [y for x in ids for y in (dups if x == "dup:*" and dups else [x])]
+
+
 def apply(path, only):
     plan = read_plan(path)
     if plan is None:
         return 2
     ids = {i["id"] for i in plan["items"]}
+    only = every_dup(only, plan)
     unknown = [x for x in only if x not in ids]
     if unknown:
         print("not in the plan: " + ", ".join(unknown) + "  (ids are the words in [brackets] of the plan)")
@@ -1208,8 +1225,11 @@ def apply(path, only):
                 held = []
                 for token in out.split():
                     rc2, info = run(["brew", "info", "--cask", "--json=v2", token], 60)
-                    apps = re.findall(r'"app":\s*\[\s*"([^"]+\.app)"', info) + re.findall(r'"target":\s*"([^"]+\.app)"', info)
-                    if any(os.path.basename(x)[:-4].lower() in open_names for x in apps) \
+                    # Any app the cask names, wherever: one that comes as an installer package lists it only among
+                    # what it quits or deletes (Zoom).
+                    apps = re.findall(r'([^/"]+)\.app\b', info)
+                    quits = re.findall(r'"([\w-]+(?:\.[\w-]+)+)"', " ".join(re.findall(r'"quit":\s*(\[[^\]]*\]|"[^"]*")', info)))
+                    if any(x.lower() in open_names for x in apps) or any(x.lower() in open_ids for x in quits) \
                             or not apps and token.replace("-", " ") in open_names:
                         held.append(token)
                 rc, out = run(["brew", "upgrade", "--formula"], 4 * 3600)
@@ -1303,6 +1323,7 @@ def list_lines(path, ids):
     plan = read_plan(path)
     if plan is None:
         return 2
+    ids = every_dup(ids, plan)
     for i in plan["items"]:
         if i["id"] in ids:
             print("[%s] %s" % (i["id"], i["title"]))
@@ -1328,6 +1349,9 @@ def remember(argv):
                 return 2
             if key == "yes" and v.startswith(ASK_EACH_TIME + ("set:",)):
                 print("%s is asked each time, nothing saved: what it holds is different every time" % v, file=sys.stderr)
+                return 2
+            if key == "no" and v.startswith("upd-"):
+                print("%s: an update is only done when it is asked for, so there is nothing to keep" % v, file=sys.stderr)
                 return 2
             new += 1
             lst = a.setdefault(key, [])
@@ -1371,6 +1395,7 @@ def main(argv):
         rest = argv[1:]
         only = rest[rest.index("--only") + 1:] if "--only" in rest else []
         rest = rest[:rest.index("--only")] if "--only" in rest else rest
+        rest = [x for x in rest if x != "--json"]
         if "--only" in argv and not only:
             print("--only needs the ids of the lines to do", file=sys.stderr)
             return 64

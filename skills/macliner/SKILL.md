@@ -52,8 +52,8 @@ Python), not another one.
    window opens; they click Install), and stop until they say it is done.
    Do not run `/usr/bin/python3` before this check: on a Mac without the
    command line tools it opens that installer window by itself.
-2. Make the plan (it changes nothing; 30 seconds to 3 minutes, longer on a
-   big disk):
+2. Make the plan (it changes nothing; 30 seconds to 3 minutes, on a big disk
+   up to 15: run it in the background or with that time limit):
 
    ```
    /usr/bin/python3 SCRIPT plan
@@ -120,7 +120,7 @@ Python), not another one.
    Write the ids without the square brackets, each in single quotes, because
    some hold spaces (updates can take long: run them in the background or with
    a longer time limit): `--only 'app:Video Tool.app' 'dup:3f2a9c01be'`.
-   «All duplicates» means every `dup:` id; «yes to everything» means every
+   «All duplicates» is `'dup:*'`; «yes to everything» means every
    id of step 4. No answer, or «no», means nothing.
 6. Check: run `/usr/bin/python3 SCRIPT plan` again. Every line that was done
    must be gone from it. Caches and logs come back a little at once (open
@@ -199,9 +199,9 @@ If the person wants the same answers next time, offer to keep them:
 `--yes` choices and updates are then done without asking, `--no` lines
 (choices and settings, not updates) are left, and `--protect` paths are never deleted. Settings cannot be given a
 standing yes, nor can lines whose content is new every time (Downloads,
-fresh Trash, unused apps and packages, simulators, data of removed apps). The file is
-`~/.config/macliner/answers.json`; say where it is. Ids of apps, duplicates
-and files are tied to that item, so remember only answers the person meant to
+fresh Trash, files over 1 GB, unused apps and packages, simulators, data of removed apps). The file is
+`~/.config/macliner/answers.json`; say where it is. Ids of caches and duplicates
+are tied to that item, so remember only answers the person meant to
 keep («never ask about Safari again»).
 
 ## Never touched

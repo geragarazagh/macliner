@@ -28,6 +28,10 @@ person's Mac (`uname -s` must print `Darwin`), say so in one sentence and stop.
   administrator is shown as a command for the person to paste into Terminal.
 - Never download, install or update anything and never change a setting. Name
   what is out of date and where the person updates it.
+- Never delete `~/Downloads`, `~/Library` or any other whole folder of macOS
+  itself, only what lies in them. An old folder in Downloads can hold a newer
+  file: `find 'PATH' -mtime -90 | head -3` must print nothing before it is
+  called old.
 - Never delete inside: Desktop, Documents, iCloud Drive and other cloud folders,
   the Photos, Music, TV, iMovie and Final Cut libraries, Mail, Messages,
   keychains, iPhone backups, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.local`, the
@@ -49,7 +53,7 @@ du -xhd 1 ~/Library/Caches 2>/dev/null | sort -h | tail -25
 du -xhd 1 ~/Library/Logs 2>/dev/null | sort -h | tail -10
 du -sh ~/.Trash ~/Library/Developer/Xcode/DerivedData ~/.npm ~/.cache 2>/dev/null
 find ~/Downloads -maxdepth 1 \( -iname '*.dmg' -o -iname '*.pkg' \) -exec du -h {} +
-find ~/Downloads -maxdepth 1 -mtime +90 -exec du -sh {} + | sort -h | tail -20
+find ~/Downloads -mindepth 1 -maxdepth 1 -mtime +90 -exec du -sh {} + | sort -h | tail -20
 find ~ -xdev -type f -size +1G -not -path '*/Library/*' -exec du -h {} + 2>/dev/null
 ```
 
