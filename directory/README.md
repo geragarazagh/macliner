@@ -1,4 +1,4 @@
-![macliner icon: the delete key sign, a key pointing left with a cross inside](assets/icon-github.png)
+![macliner icon: a dish sponge opened like a laptop](assets/icon-github.png)
 
 # Macliner
 
