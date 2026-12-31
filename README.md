@@ -2,7 +2,7 @@
 
 # Macliner
 
-Cleans, updates and checks a Mac.
+Cleans, updates and checks the computer it runs on.
 
 ## Install
 
